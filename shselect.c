@@ -47,17 +47,19 @@ typedef struct {
 
 static void
 usage(const char *prog) {
-  printf("Usage: %s [-bcghlmnsv] [-r height] [-p text]\n", prog);
+  printf("Usage: %s [-bcghlLmnsv] [-r height] [-p text]\n", prog);
   printf("  -b         Display the bottom bar in reverse video\n");
   printf("  -g         Disable the bottom bar\n");
   printf("  -c         Show the cursor in the first column instead of\n");
   printf("             using reverse video\n");
   printf("  -h         Display this help message\n");
   printf("  -l         Behave like an ANSI code aware pager\n");
+  printf("  -L         Same as -l but jump to the end\n");
   printf("  -m         Enable multi-selection mode\n");
   printf("  -n         Output the selected line number\n");
   printf("  -p text    Set the bottom bar text\n");
-  printf("  -r height  Number of visible rows (default: 4, or full screen with -l)\n");
+  printf("  -r height  Number of visible rows \n");
+  printf("             (default: 4, or full screen with -l)\n");
   printf("  -s         Output the selected line text\n");
   printf("  -v         When exiting with 'x' or 'q', output the line\n");
   printf("             currently under the cursor\n");
@@ -688,13 +690,14 @@ main(int argc, char **argv) {
   int nflag = 0;
   int sflag = 0;
   int lflag = 0;
+  int endlflag = 0;
   int rflag = 0;
   int pflag = 0;
   char status_prompt[1024] =
       "* < back . > forward . ^ up . v down . enter submit . q quit *";
   int pret = 0;
 
-  while ((op = getopt(argc, argv, "bcghlmnsvr:p:")) != -1) {
+  while ((op = getopt(argc, argv, "bcghlLmnsvr:p:")) != -1) {
     char *end;
 
     switch (op) {
@@ -712,6 +715,10 @@ main(int argc, char **argv) {
         break;
       case 'l':
         lflag = 1;
+        break;
+      case 'L':
+        lflag = 1;
+        endlflag = 1;
         break;
       case 'm':
         multi = 1;
@@ -753,7 +760,8 @@ main(int argc, char **argv) {
     }
   }
 
-  /* Im Pager-Modus (-l) standardmäßig maximale Höhe nutzen, außer -r wurde gesetzt */
+  /* Im Pager-Modus (-l) standardmäßig maximale Höhe nutzen, 
+      außer -r wurde gesetzt */
   if (lflag && !rflag) {
     SELECT_HEIGHT = 0;
   }
@@ -859,6 +867,8 @@ main(int argc, char **argv) {
     line_array_free(&lines);
     if (!lflag) {
       printf("0 NULL\n");
+    } else {
+      usage(argv[0]);
     }
     return 1;
   }
@@ -1008,6 +1018,17 @@ main(int argc, char **argv) {
   size_t max_top = (display_lines->count > (size_t)visible_rows)
                        ? (display_lines->count - (size_t)visible_rows)
                        : 0;
+
+  /* Initialisierung auf die letzte Zeile (für Pager-Modus optimiert) */
+  if (lflag == 1 && endlflag == 1) {
+    cursor = display_lines->count - 1;
+    top_line = max_top;
+  } else {
+    cursor = 0;
+    top_line = 0;
+  }
+
+
   int exit_action = 0;
   /* 0 = quit (return 0), 1 = select (ENTER), 2 = abort (return 10) */
   int running = 1;
@@ -1026,7 +1047,7 @@ main(int argc, char **argv) {
                       ? (int)((last_vis * 100) / display_lines->count)
                       : 100;
         snprintf(status_prompt, sizeof(status_prompt),
-                 "* %zu-%zu/%zu (%d%%) . < back . > forward . ^ up . v down . q quit *",
+        "* %zu-%zu/%zu (%d%%) . < back . > forward . ^ up . v down . q quit *",
                  first_vis, last_vis, display_lines->count, pct);
       }
 
@@ -1043,7 +1064,7 @@ main(int argc, char **argv) {
       write_truncated(tty_fd, status_prompt,
                       w.ws_col > 0 ? (size_t)w.ws_col - 1 : 0, lflag);
       write_str(tty_fd, "\x1B[K");
-      write_str(tty_fd, "\x1B[0m");
+      write_str(tty_fd, "\x1B[27m");
     }
 
     if (!lflag && rvflag) {
@@ -1065,7 +1086,7 @@ main(int argc, char **argv) {
         size_t max_cols = w.ws_col > 0 ? (size_t)w.ws_col : 80;
         size_t written_cols =
             write_truncated(tty_fd, display_lines->items[line_idx], max_cols, 1);
-        write_str(tty_fd, "\x1B[0m");
+        write_str(tty_fd, "\x1B[27m");
         if (written_cols < max_cols) {
           write_str(tty_fd, "\x1B[K");
         }
@@ -1093,7 +1114,7 @@ main(int argc, char **argv) {
         write_truncated(tty_fd, display_lines->items[line_idx], avail_cols, 0);
 
         if (!rvflag && line_idx == cursor) {
-          write_str(tty_fd, "\x1B[0m");
+          write_str(tty_fd, "\x1B[27m");
         }
         write_str(tty_fd, "\x1B[K");
       }
