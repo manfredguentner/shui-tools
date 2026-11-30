@@ -5,8 +5,10 @@
 /* The UTF-8 support was created with the help of AI */
 
 #include <ctype.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <getopt.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -47,11 +49,14 @@ typedef struct {
 
 static void
 usage(const char *prog) {
-  printf("Usage: %s [-bcghlLmnsv] [-r height] [-p text]\n", prog);
+  printf(
+      "Usage: %s [-bcghlLmnsv] [-r height] [-p text] [-f file] [file]\n", prog
+  );
   printf("  -b         Display the bottom bar in reverse video\n");
   printf("  -g         Disable the bottom bar\n");
   printf("  -c         Show the cursor in the first column instead of\n");
   printf("             using reverse video\n");
+  printf("  -f file    Read input from file instead of stdin\n");
   printf("  -h         Display this help message\n");
   printf("  -l         Behave like an ANSI code aware pager\n");
   printf("  -L         Same as -l but jump to the end\n");
@@ -522,7 +527,8 @@ wrap_lines_ansi(const LineArray *src, size_t max_cols, LineArray *dst) {
 
       if (cp < 0x20 || (cp >= 0x7F && cp <= 0x9F)) {
         if (cp == '\t') {
-          if (used_cols + 1 > max_cols && used_cols > 0) {
+          size_t spaces = 4 - (used_cols % 4);
+          if (used_cols + spaces > max_cols && used_cols > 0) {
             if (line_array_push(dst, sb.data) != 0) {
               free(sb.data);
               line_array_free(dst);
@@ -539,13 +545,17 @@ wrap_lines_ansi(const LineArray *src, size_t max_cols, LineArray *dst) {
               return -1;
             }
             used_cols = 0;
+            spaces = 4;
           }
-          if (strbuf_append(&sb, " ", 1) != 0) {
+          if (spaces > max_cols) {
+            spaces = max_cols;
+          }
+          if (strbuf_append(&sb, "    ", spaces) != 0) {
             free(sb.data);
             line_array_free(dst);
             return -1;
           }
-          used_cols++;
+          used_cols += spaces;
         }
         continue;
       }
@@ -633,12 +643,16 @@ write_truncated(int fd, const char *text, size_t avail_cols, int ansi_aware) {
         write_all(fd, text + chunk_start, prev_pos - chunk_start);
       }
       if (cp == '\t') {
-        if (used_cols + 1 > avail_cols) {
+        size_t spaces = 4 - (used_cols % 4);
+        if (used_cols + spaces > avail_cols) {
+          spaces = avail_cols - used_cols;
+        }
+        if (spaces == 0) {
           chunk_start = pos;
           break;
         }
-        write_str(fd, " ");
-        used_cols++;
+        write_all(fd, "    ", spaces);
+        used_cols += spaces;
       }
       chunk_start = pos;
       continue;
@@ -696,8 +710,9 @@ main(int argc, char **argv) {
   char status_prompt[1024] =
       "* < back . > forward . ^ up . v down . enter submit . q quit *";
   int pret = 0;
+  const char *filename = NULL;
 
-  while ((op = getopt(argc, argv, "bcghlLmnsvr:p:")) != -1) {
+  while ((op = getopt(argc, argv, "bcf:ghlLmnsvr:p:")) != -1) {
     char *end;
 
     switch (op) {
@@ -709,6 +724,9 @@ main(int argc, char **argv) {
         break;
       case 'c':
         rvflag = 1;
+        break;
+      case 'f':
+        filename = optarg;
         break;
       case 'g':
         STATUS_HEIGHT = 0;
@@ -734,9 +752,15 @@ main(int argc, char **argv) {
         break;
       case 'r':
         rflag = 1;
-        SELECT_HEIGHT = (int)strtol(optarg, &end, 10);
-        if (optarg == end || *end != '\0' || SELECT_HEIGHT < 0) {
-          SELECT_HEIGHT = 4;
+        errno = 0;
+        {
+          long val = strtol(optarg, &end, 10);
+          if (optarg == end || *end != '\0' || errno == ERANGE ||
+              val < 0 || val > INT_MAX) {
+            SELECT_HEIGHT = 4;
+          } else {
+            SELECT_HEIGHT = (int)val;
+          }
         }
         break;
       case 'p':
@@ -747,9 +771,9 @@ main(int argc, char **argv) {
         }
         break;
       case '?':
-        if (optopt == 'r' || optopt == 'p') {
+        if (optopt == 'r' || optopt == 'p' || optopt == 'f') {
           fprintf(stderr, "Option -%c requires an argument.\n", optopt);
-        } else if (isprint(optopt)) {
+        } else if (isprint((unsigned char)optopt)) {
           fprintf(stderr, "Unknown option `-%c'.\n", optopt);
         } else {
           fprintf(stderr, "Unknown option character `\\x%x'.\n", optopt);
@@ -760,8 +784,16 @@ main(int argc, char **argv) {
     }
   }
 
-  /* Im Pager-Modus (-l) standardmäßig maximale Höhe nutzen, 
-      außer -r wurde gesetzt */
+  /* file */
+  if (filename == NULL && optind < argc) {
+    filename = argv[optind];
+  }
+  if (filename && strcmp(filename, "-") == 0) {
+    filename = NULL;
+  }
+
+  /* Im Pager-Modus (-l) standardmäßig maximale Höhe nutzen,
+     außer -r wurde gesetzt */
   if (lflag && !rflag) {
     SELECT_HEIGHT = 0;
   }
@@ -773,33 +805,32 @@ main(int argc, char **argv) {
     return 1;
   }
 
-  /* prepare select */
-  fd_set fds;
-  struct timeval tv;
+  FILE *in = NULL;
 
-  /* are there data from stdin ? */
-  FD_ZERO(&fds);
-  FD_SET(STDIN_FILENO, &fds);
-  tv.tv_sec = 0;
-  tv.tv_usec = 200000;
+  if (filename != NULL) {
+    in = fopen(filename, "r");
+    if (!in) {
+      perror(filename);
+      line_array_free(&lines);
+      return 1;
+    }
+  } else if (!isatty(STDIN_FILENO)) {
+    in = stdin;
+  }
 
-  int ret = select(STDIN_FILENO + 1, &fds, NULL, NULL, &tv);
-  if (ret == -1) {
-    perror("select error");
-    line_array_free(&lines);
-    return 1;
-  } else if (ret > 0 && FD_ISSET(STDIN_FILENO, &fds)) {
+  if (in != NULL) {
     size_t line_cap = 128;
     size_t line_len = 0;
     char *line_buf = malloc(line_cap);
     if (!line_buf) {
       perror("malloc");
+      if (in != stdin) fclose(in);
       line_array_free(&lines);
       return 1;
     }
 
     int pc;
-    while ((pc = getchar()) != EOF) {
+    while ((pc = fgetc(in)) != EOF) {
       if (pc == '\r') {
         continue;
       }
@@ -811,25 +842,11 @@ main(int argc, char **argv) {
           free(line_buf);
           line_array_free(&lines);
           perror("malloc");
+          if (in != stdin) fclose(in);
           return 1;
         }
         memcpy(copy, line_buf, line_len + 1);
         line_len = 0;
-      } else if (pc == '\t') {
-        while (line_len + 4 >= line_cap) {
-          size_t new_cap = line_cap * 2;
-          char *tmp = realloc(line_buf, new_cap);
-          if (!tmp) {
-            free(line_buf);
-            line_array_free(&lines);
-            perror("realloc");
-            return 1;
-          }
-          line_buf = tmp;
-          line_cap = new_cap;
-        }
-        memset(line_buf + line_len, ' ', 4);
-        line_len += 4;
       } else {
         if (line_len + 1 >= line_cap) {
           size_t new_cap = line_cap * 2;
@@ -838,6 +855,7 @@ main(int argc, char **argv) {
             free(line_buf);
             line_array_free(&lines);
             perror("realloc");
+            if (in != stdin) fclose(in);
             return 1;
           }
           line_buf = tmp;
@@ -852,12 +870,17 @@ main(int argc, char **argv) {
       line_buf[line_len] = '\0';
       if (line_array_push(&lines, line_buf) != 0) {
         free(line_buf);
+        if (in != stdin) fclose(in);
         line_array_free(&lines);
         perror("realloc");
         return 1;
       }
     } else {
       free(line_buf);
+    }
+
+    if (in != stdin) {
+      fclose(in);
     }
   }
   /* end data from stdin */
@@ -954,7 +977,7 @@ main(int argc, char **argv) {
   write_str(tty_fd, "\x1B[6n");
 
   /* read answer ESC[<row>;<col>R */
-  char buf[32];
+  char buf[64];
   size_t idx = 0;
   while (idx < sizeof(buf) - 1) {
     ssize_t n = read(tty_fd, &buf[idx], 1);
@@ -969,8 +992,18 @@ main(int argc, char **argv) {
   }
   buf[idx] = '\0';
 
-  int row = 0, col = 0;
-  if (sscanf(buf, "\x1B[%d;%dR", &row, &col) != 2) {
+  int row = 0;
+  int found_pos = 0;
+  size_t bi;
+  for (bi = 0; bi < idx; bi++) {
+    if (buf[bi] == '\x1B' && buf[bi + 1] == '[') {
+      if (sscanf(buf + bi, "\x1B[%d;%*dR", &row) == 1) {
+        found_pos = 1;
+        break;
+      }
+    }
+  }
+  if (!found_pos) {
     tcsetattr(tty_fd, TCSANOW, &oldt);
     close(tty_fd);
     free(selected);
@@ -1028,9 +1061,8 @@ main(int argc, char **argv) {
     top_line = 0;
   }
 
-
   int exit_action = 0;
-  /* 0 = quit (return 0), 1 = select (ENTER), 2 = abort (return 10) */
+  /* 0 = quit (return 0), 1 = select (ENTER), 2 = abort (return 10), 3 = Ctrl-C (return 130) */
   int running = 1;
 
   /* main loop */
@@ -1063,8 +1095,7 @@ main(int argc, char **argv) {
       }
       write_truncated(tty_fd, status_prompt,
                       w.ws_col > 0 ? (size_t)w.ws_col - 1 : 0, lflag);
-      write_str(tty_fd, "\x1B[K");
-      write_str(tty_fd, "\x1B[27m");
+      write_str(tty_fd, "\x1B[K\x1B[0m");
     }
 
     if (!lflag && rvflag) {
@@ -1086,7 +1117,7 @@ main(int argc, char **argv) {
         size_t max_cols = w.ws_col > 0 ? (size_t)w.ws_col : 80;
         size_t written_cols =
             write_truncated(tty_fd, display_lines->items[line_idx], max_cols, 1);
-        write_str(tty_fd, "\x1B[27m");
+        write_str(tty_fd, "\x1B[0m");
         if (written_cols < max_cols) {
           write_str(tty_fd, "\x1B[K");
         }
@@ -1145,6 +1176,9 @@ main(int argc, char **argv) {
         running = 0;
       } else if (c == 'x') {
         exit_action = 2;
+        running = 0;
+      } else if (c == 3) {
+        exit_action = 3;
         running = 0;
       } else if (c == '\n' || c == '\r' || c == 'j') {
         if (top_line < max_top) {
@@ -1225,9 +1259,11 @@ main(int argc, char **argv) {
                 } else {
                   top_line = max_top;
                 }
-              } else if (strcmp(csi, "H") == 0 || strcmp(csi, "1~") == 0) {
+              } else if (strcmp(csi, "H") == 0 || strcmp(csi, "1~") == 0 ||
+                         strcmp(csi, "7~") == 0) {
                 top_line = 0;
-              } else if (strcmp(csi, "F") == 0 || strcmp(csi, "4~") == 0) {
+              } else if (strcmp(csi, "F") == 0 || strcmp(csi, "4~") == 0 ||
+                         strcmp(csi, "8~") == 0) {
                 top_line = max_top;
               }
             } else if (seq1 == 'O') {
@@ -1257,6 +1293,9 @@ main(int argc, char **argv) {
         running = 0;
       } else if (c == 'x') {
         exit_action = 2;
+        running = 0;
+      } else if (c == 3) {
+        exit_action = 3;
         running = 0;
       } else if (c == 'm' || c == 's' || c == '+') {
         if (multi == 1) {
@@ -1329,11 +1368,13 @@ main(int argc, char **argv) {
                 } else {
                   cursor = lines.count - 1;
                 }
-              } else if (strcmp(csi, "H") == 0 || strcmp(csi, "1~") == 0) {
+              } else if (strcmp(csi, "H") == 0 || strcmp(csi, "1~") == 0 ||
+                         strcmp(csi, "7~") == 0) {
                 /* Home */
                 cursor = 0;
                 top_line = 0;
-              } else if (strcmp(csi, "F") == 0 || strcmp(csi, "4~") == 0) {
+              } else if (strcmp(csi, "F") == 0 || strcmp(csi, "4~") == 0 ||
+                         strcmp(csi, "8~") == 0) {
                 /* End */
                 cursor = lines.count - 1;
                 top_line = max_top;
@@ -1367,9 +1408,10 @@ main(int argc, char **argv) {
     }
   }
 
-  /* clear menu area and show cursor */
+  /* reset SGR, clear menu area and show cursor */
   char clr[64];
-  int clen = snprintf(clr, sizeof(clr), "\x1B[%d;1H\x1B[J\x1B[?25h", start_row);
+  int clen = snprintf(clr, sizeof(clr), "\x1B[0m\x1B[%d;1H\x1B[J\x1B[?25h",
+                      start_row);
   if (clen > 0) {
     write_all(tty_fd, clr, (size_t)clen);
   }
@@ -1379,7 +1421,9 @@ main(int argc, char **argv) {
   close(tty_fd);
 
   int ret_code = 0;
-  if (!lflag) {
+  if (exit_action == 3) {
+    ret_code = 130;
+  } else if (!lflag) {
     if (exit_action == 1) {
       if (selected_count > 0) {
         size_t i;
