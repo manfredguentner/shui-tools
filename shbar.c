@@ -44,11 +44,13 @@ int main(int argc, char **argv) {
     char fc = ' ';
 
     const char *codes[8];
+    const char *ecodes[8];
     int code_count = 0;
 
     while ((op = getopt(argc, argv, "bc:hilmnp:ruv")) != -1) {
         switch (op) {
             case 'b':
+                ecodes[code_count] = "22";
                 codes[code_count++] = "1";
                 break;
             case 'c':
@@ -59,6 +61,7 @@ int main(int argc, char **argv) {
                 usage(argv[0]);
                 return 0;
             case 'i':
+                ecodes[code_count] = "23";
                 codes[code_count++] = "3";
                 break;
             case 'l':
@@ -81,9 +84,11 @@ int main(int argc, char **argv) {
                 rflag = true;
                 break;
             case 'u':
+                ecodes[code_count] = "24";
                 codes[code_count++] = "4";
                 break;
             case 'v':
+                ecodes[code_count] = "27";
                 codes[code_count++] = "7";
                 break;
             case '?':
@@ -179,9 +184,18 @@ int main(int argc, char **argv) {
       char nc = ' ';
 
       if (mflag == true) {
-        /* reset all ANSI */
+        /* reset all ANSI appropriate */
         if (code_count > 0) {
-          printf("\033[0m");
+          /* printf("\033[0m"); */
+          printf("\033[");
+          for (int i = 0; i < code_count; i++) {
+            if (i == code_count - 1) {
+              printf("%s", ecodes[i]);
+            } else {
+              printf("%s;", ecodes[i]);
+            }
+            printf("m");
+          }
         }
 
         for (int i = 0; i < w.ws_col - (fill_count + promptlen); i++) {
@@ -208,9 +222,20 @@ int main(int argc, char **argv) {
       printf("%.*s", promptlen, prompt);
     }
 
+    /* reset ANSI appropriate if needed */
     if (code_count > 0) {
-        printf("\033[0m");
-    } 
+      /* printf("\033[0m"); */
+      /* printf("\033[22;23;24;27m"); */
+      printf("\033[");
+      for (int i = 0; i < code_count; i++) {
+        if (i == code_count - 1) {
+          printf("%s", ecodes[i]);
+        } else {
+          printf("%s;", ecodes[i]);
+        }
+        printf("m");
+      }
+    }
     putchar('\n');
 
     close(td);
