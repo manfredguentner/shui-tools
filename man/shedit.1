@@ -1,119 +1,115 @@
-.TH SHEDIT 1 "2026-11-16" "shedit 1.0" "Terminal text input"
+
+.TH SHBAR 1 2026-11-17 shui-tools "terminal status, header and divider bar"
 .SH NAME
-shedit \- terminal text input
+.LP
+.EX
+   shedit - terminal text input
+.EE
 .SH SYNOPSIS
-.B shedit
-.RB [ \-bghowx ]
-.RB [ \-r
-.IR rows ]
-.RB [ \-p
-.IR text ]
+.LP
+.EX
+   [-bghowx][-r rows][-p text]
+.EE
 .SH DESCRIPTION
-.B shedit
-is a terminal text input program. Unlike an editor it is not using the whole
-terminal. It opens at the cursor position and waits for text input.
-.PP
-On submit the whole text is printed to stdout.
-.PP
-On start a text can be preloaded from stdin. See
-.BR EXAMPLES .
-.PP
-.B shedit
-is meant to be a simple input program. There is only minimal editing with
-backspace and cursor keys. But it is possible to call your editor from
-.BR $EDITOR .
-.PP
-.B shedit
-is part of the
-.B shui\-tools
-collection.
+.LP
+.EX
+   shedit is a terminal-based text input program. Unlike a full-screen 
+   editor, it does not occupy the entire terminal. It opens at the 
+   current cursor position and waits for text input.
+
+   Upon submission, the entered text is printed to stdout.
+
+   Text can be preloaded from stdin upon startup. See EXAMPLES.
+
+   shedit is intended to be a lightweight input utility. It provides 
+   minimal editing capabilities using backspace and cursor keys. 
+   However, you can invoke your preferred editor by using the $EDITOR 
+   environment variable.
+
+   The key sequences ESC followed by a-z terminate the editor and 
+   return the corresponding escape sequence (e.g., #esca#, #ecsb#). 
+   This allows for easy integration into loops without requiring 
+   slash commands.
+
+   shedit is part of the shui-tools collection.
+.EE
 .SH OPTIONS
-.TP
-.B \-b
-Display the bottom bar in reverse video.
-.TP
-.B \-g
-Disable the bottom bar.
-.TP
-.B \-h
-Show a short usage message.
-.TP
-.B \-o
-Turns
-.B shedit
-into a one line input.
-Enter is submit and all keys for editor or newline are disabled.
-\er\en are removed from stdin input.
-.TP
-.BI \-p " text"
-Set the bottom bar text.
-.TP
-.BI \-r " lines"
-Defines the height of the input field.
-0 uses the whole terminal. 3 is default.
-.TP
-.B \-w
-Enables line wrap.
-.TP
-.B \-x
-Default CTRL\-D or ESC d are the submit keys.
-With
-.B \-x
-Enter is a submit key.
+.LP
+.EX
+   -b     Display the bottom bar in reverse video.
+
+   -g     Disable the bottom bar.
+
+   -h     Show a brief usage message.
+
+   -o     Enables one-line input mode.
+          Enter acts as the submit key; all other editor or newline 
+          keys are disabled. \er and \en are stripped from stdin input.
+
+   -p text
+          Sets the text displayed in the bottom bar.
+
+   -r lines
+          Defines the height of the input field.
+          0 uses the entire terminal; 3 is the default.
+
+   -w     Enables line wrapping.
+
+   -x     Sets CTRL-D or ESC d as the submission keys.
+          With -x, the Enter key also acts as a submit key.
+.EE
 .SH COMMANDS
-.TP
-.B CTRL\-J
-Insert a newline.
-.TP
-.BR CTRL\-E " or " "ESC e"
-Open the editor set up in
-.BR $EDITOR .
-.TP
-.BR CTRL\-X " or " ESC " or " "ESC q" " or " "ESC x"
-Aborts without saving the text with return code 1.
-.TP
-.BR CTRL\-D " or " "ESC d"
-Submit the text with return code 0.
+.LP
+.EX
+   CTRL-J insert a newline.
+
+   CTRL-E or ESC E 
+          Open the text in the editor specified by $EDITOR. 
+
+   CTRL-X, ESC, ESC Q, or ESC X
+          Abort without saving; returns exit code 1.
+
+   CTRL-D or ESC D
+          Submit the text; returns exit code 0.
+.EE
 .SH EXAMPLES
-Wait for a message to be typed:
-.PP
-.RS 4
+.LP
 .EX
-chat=$(shedit)
+  Wait for user input:
+
+        chat=$(shedit)
+
+  Preload text from intro.txt with a height of 10 lines:
+
+        chat=$(shedit -r 10 < intro.txt)
+
+  Edit a data stream before saving:
+
+        jq '.[]' file.json | shedit -r 20 > new.json
+
+  Edit a filename in one-line mode:
+
+        new_name=$(printf \(dqfilename.txt\(dq | shedit -o)
 .EE
-.RE
-.PP
-Preload intro.txt with a height of 10 lines:
-.PP
-.RS 4
-.EX
-chat=$(shedit \-r10 <intro.txt)
-.EE
-.RE
-.PP
-Edit a stream before saving:
-.PP
-.RS 4
-.EX
-jq '.[]' file.json | shedit \-r 20 >new.json
-.EE
-.RE
-.PP
-Edit a filename:
-.PP
-.RS 4
-.EX
-new_name=$(printf "filename.txt" | shedit \-o)
-.EE
-.RE
 .SH BUGS
-Probably.
+.LP
+.EX
+   Likely.
+.EE
 .SH AUTHOR
-Written by Manfred Güntner
-.SH "REPORTING BUGS"
-https://github.com/manfredguentner/shui\-tools/issues
+.LP
+.EX
+   Manfred Güntner
+.EE
+.SH REPORTING BUGS
+.LP
+.EX
+   https://github.com/manfredguentner/shui-tools/issues
+.EE
 .SH COPYRIGHT
-Copyright \(co 2026 Manfred Güntner.
-.br
-This software is distributed under the BSD 2\-Clause License; see the
-LICENSE file.
+.LP
+.EX
+   Copyright © 2026 Manfred Güntner.
+   This software is distributed under the BSD 2-Clause License; 
+   see the LICENSE file.
+.EE
