@@ -2,7 +2,7 @@
    SPDX-License-Identifier: BSD-2-Clause */
 
 /* shedit.c a textarea for terminals */
-/* The UTF-8 support RFC-3629 and Markus Kuhn wcwidth.c was created
+/* The UTF-8 support for RFC-3629 and Markus Kuhn wcwidth.c was created
    with the help of AI */
  
  
@@ -597,7 +597,8 @@ static size_t move_visual_down(const Buffer *b, size_t byte_pos,
                   &next_re, &unused_ns, &next_wrapped);
 
   int target_col = get_col_at(b->data, cur_re, cur_rs, byte_pos);
-  return move_to_visual_col(b->data, next_rs, next_re, next_wrapped, target_col);
+  return move_to_visual_col(b->data, next_rs, 
+                            next_re, next_wrapped, target_col);
 }
  
 void render(int td, Buffer *frame, Buffer *b, int start_row, int start_col,
@@ -952,6 +953,54 @@ int call_editor(Buffer *buf, int tty_fd, const struct termios *orig_termios) {
   unlink(filename);
   return 0;
 }
+
+static int read_cmd_line(int td, InputBuf *in, int row, int col,
+                         int max_width, char *cmd, size_t cmd_size) {
+  size_t len = 0;
+  cmd[0] = '\0';
+
+  while (1) {
+    lbuflen = sprintf(lbuf, "\033[%d;%dH:", row + THEIGHT , col);
+    write_all(td, lbuf, (size_t)lbuflen);
+    if (len > 0) write_all(td, cmd, len);
+    write_all(td, "\033[K", 3);
+
+    unsigned char ch = 0;
+    if (in_read_byte(in, &ch) <= 0) return 0;
+
+    if (ch == 13 || ch == 10) {            /* Enter: Befehl ausführen */
+      return 1;
+    } else if (ch == 24 || ch == 3) {      /* Ctrl-X oder Ctrl-C: Abbruch */
+      return 0;
+    } else if (ch == 27) {                 /* ESC oder Escape-Sequenz */
+      unsigned char seq0 = 0;
+      if (!in_wait_byte(in, &seq0, 50)) {
+        return 0;                          /* Einzelnes ESC -> Abbruch */
+      }
+      if (seq0 == '[') {
+        /* CSI-Sequenzen: Pfeiltasten, Pos1/Ende, Entf, Bild↑↓, F5-F12,
+           inkl. Ctrl/Shift-Varianten (\033[1;5C) -> enden auf 0x40..0x7E */
+        unsigned char b = 0;
+        while (in_wait_byte(in, &b, 20)) {
+          if (b >= 0x40 && b <= 0x7E) break;
+        }
+      } else if (seq0 == 'O') {
+        /* SS3-Sequenzen: F1-F4 (\033OP..S) oder App-Cursorkeys (\033OA..D) */
+        unsigned char b = 0;
+        in_wait_byte(in, &b, 20);
+      }
+      /* Alt+Taste (\033x) ist mit seq0 bereits geschluckt und wird ignoriert */
+    } else if (ch == 127 || ch == 8) {     /* Backspace */
+      if (len > 0) cmd[--len] = '\0';
+    } else if (ch >= 0x20 && ch < 0x7F) {  /* Nur druckbares ASCII */
+      if (len + 1 < cmd_size && (int)(len + 1) < max_width) {
+        cmd[len++] = (char)ch;
+        cmd[len] = '\0';
+      }
+    }
+    /* ignore all  (< 0x20) an Bytes >= 0x7F will be ignoriert */
+  }
+}
  
 void usage(char *prog) {
   printf("Usage: %s [-bghowx][-r rows][-p text]\n", prog);
@@ -973,6 +1022,8 @@ int main(int argc, char **argv) {
  
   char status_prompt[1024] =
     "* ctrl-j newline . ctrl-d submit . ctrl-e editor . ctrl-x abort *";
+
+  char escout[256];
  
   int ekey = 0;
   int pflag = 0;
@@ -1248,29 +1299,19 @@ int main(int argc, char **argv) {
         byte_pos = p;
       }
     } else if (uc == 27) {
+    /* ESC key */
       unsigned char seq0 = 0;
+      int esc_cmd = -1;
+
       if (!in_wait_byte(&in, &seq0, in_paste ? 20 : 200)) {
         if (!in_paste) {
           unsigned char c1 = 0;
-          if (in_wait_byte(&in, &c1, 1500)) {
-            if (c1 == 'x' || c1 == 'q') {
-              escaped = 1;
-              running = 0;
-            } else if (oflag == 0 && c1 == 'd') {
-              running = 0;
-            } else if (oflag == 0 && c1 == 'e') {
-              write_all(td, "\033[?2004l", 8);
-              if (call_editor(buf, td, &orig_termios) == -1) {
-                escaped = 1;
-                running = 0;
-              } else {
-                write_all(td, "\033[?2004h", 8);
-                in.pos = in.len = 0;
-                byte_pos = clamp_byte_pos(buf, byte_pos);
-                need_status = 1;
-              }
-            }
+          if (in_wait_byte(&in, &c1, 1300)) {
+            /* We have two timeouts. ESC as about or as sequence */
+            /* set it to c1 and process it later down */
+            esc_cmd = c1;
           } else {
+          /* only ESC is an abort */
             escaped = 1;
             running = 0;
           }
@@ -1348,7 +1389,8 @@ int main(int argc, char **argv) {
                                               cur_start, byte_pos);
                   size_t next_start = p + 1;
                   size_t next_end = next_start;
-                  while (next_end < buf->length && buf->data[next_end] != '\n') {
+                  while (next_end < buf->length && buf->data[next_end] != '\n')
+                  {
                     next_end++;
                   }
                   size_t final_p = next_start;
@@ -1389,24 +1431,184 @@ int main(int argc, char **argv) {
           }
         }
       } else if (!in_paste) {
-        if (seq0 == 'x' || seq0 == 'q') {
-          escaped = 1;
-          running = 0;
-        } else if (seq0 == 'd') {
-          running = 0;
-        } else if (seq0 == 'e') {
-          write_all(td, "\033[?2004l", 8);
-          if (call_editor(buf, td, &orig_termios) == -1) {
+      /* ESC stuff again for fast typing people */
+        esc_cmd = seq0;  
+      }
+    
+      /* and now process c1 or seq0 */
+      /* key actions here */
+      if (esc_cmd >= 0) {
+        switch (esc_cmd) {
+          /* first the whole alphabet */ 
+          case 'a':
+            strcpy(escout,"#esca#");
+            escaped = 2;
+            running = 0;
+            break;
+          case 'b':
+            strcpy(escout,"#escb#");
+            escaped = 2;
+            running = 0;
+            break;
+          case 'c':
+            strcpy(escout,"#escc#");
+            escaped = 2;
+            running = 0;
+            break;
+          case 'd':
+            strcpy(escout,"#escd#");
+            escaped = 2;
+            running = 0;
+            break;
+          case 'e':
+            strcpy(escout,"#esce#");
+            escaped = 2;
+            running = 0;
+            break;
+          case 'f':
+            strcpy(escout,"#escf#");
+            escaped = 2;
+            running = 0;
+            break;
+          case 'g':
+            strcpy(escout,"#escg#");
+            escaped = 2;
+            running = 0;
+            break;
+          case 'h':
+            strcpy(escout,"#esch#");
+            escaped = 2;
+            running = 0;
+            break;
+          case 'i':
+            strcpy(escout,"#esci#");
+            escaped = 2;
+            running = 0;
+            break;
+          case 'j':
+            strcpy(escout,"#escj#");
+            escaped = 2;
+            running = 0;
+            break;
+          case 'k':
+            strcpy(escout,"#esck#");
+            escaped = 2;
+            running = 0;
+            break;
+          case 'l':
+            strcpy(escout,"#escl#");
+            escaped = 2;
+            running = 0;
+            break;
+          case 'm':
+            strcpy(escout,"#escm#");
+            escaped = 2;
+            running = 0;
+            break;
+          case 'n':
+            strcpy(escout,"#escn#");
+            escaped = 2;
+            running = 0;
+            break;
+          case 'o':
+            strcpy(escout,"#esco#");
+            escaped = 2;
+            running = 0;
+            break;
+          case 'p':
+            strcpy(escout,"#escp#");
+            escaped = 2;
+            running = 0;
+            break;
+          case 'q':
+            strcpy(escout,"#escq#");
+            escaped = 2;
+            running = 0;
+            break;
+          case 'r':
+            strcpy(escout,"#escr#");
+            escaped = 2;
+            running = 0;
+            break;
+          case 's':
+            strcpy(escout,"#escs#");
+            escaped = 2;
+            running = 0;
+            break;
+          case 't':
+            strcpy(escout,"#esct#");
+            escaped = 2;
+            running = 0;
+            break;
+          case 'u':
+            strcpy(escout,"#escu#");
+            escaped = 2;
+            running = 0;
+            break;
+          case 'v':
+            strcpy(escout,"#escv#");
+            escaped = 2;
+            running = 0;
+            break;
+          case 'w':
+            strcpy(escout,"#escw#");
+            escaped = 2;
+            running = 0;
+            break;
+          case 'x':
+            strcpy(escout,"#escx#");
+            escaped = 2;
+            running = 0;
+            break;
+          case 'y':
+            strcpy(escout,"#escy#");
+            escaped = 2;
+            running = 0;
+            break;
+          case 'z':
+            strcpy(escout,"#escz#");
+            escaped = 2;
+            running = 0;
+            break;
+          /* end of alphabet */
+          /* The internal keys are capital */
+          case 'X':
+          case 'Q':
             escaped = 1;
             running = 0;
-          } else {
-            write_all(td, "\033[?2004h", 8);
-            in.pos = in.len = 0;
-            byte_pos = clamp_byte_pos(buf, byte_pos);
-            need_status = 1;
-          }
+            break;
+          case 'D':
+            if (oflag == 0) {
+              running = 0;
+            }
+            break;
+          case 'E':
+            if (oflag == 0) {
+              write_all(td, "\033[?2004l", 8);
+              if (call_editor(buf, td, &orig_termios) == -1) {
+                escaped = 1;
+                running = 0;
+              } else {
+                write_all(td, "\033[?2004h", 8);
+                in.pos = in.len = 0;
+                byte_pos = clamp_byte_pos(buf, byte_pos);
+                need_status = 1;
+              }
+            }
+            break;
+          case ':':
+            if (read_cmd_line(td, &in, start_row + EDITOR_HEIGHT - 1,
+                              start_col, view_width, escout, sizeof(escout))) {
+              /* eval here */
+              escaped = 2;
+              running = 0;
+            } else {
+              need_status = 1;
+            }
+            break;
         }
       }
+      /* end of key action */
     } else if (uc == '\t') {
       insert_at(buf, byte_pos, "    ");
       byte_pos += 4;
@@ -1468,7 +1670,13 @@ int main(int argc, char **argv) {
  
   if (escaped == 0) {
     printf("%s", buf->data);
+  } 
+  /* ESC shortcut */
+  if (escaped == 2) {
+    printf("%s\n", escout);
+    escaped = 0;
   }
+
   free(frame->data);
   free(frame);
   free(buf->data);
