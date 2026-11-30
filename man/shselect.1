@@ -5,9 +5,11 @@ shselect \- terminal selector and pager
 
 .SH SYNOPSIS
 .B shselect
-.RB [ \-bcghlLmnsv ]
+.RB [ \-bcfghlLmnsv ]
 .RB [ \-r\ height ]
 .RB [ \-p\ text ]
+.RB [ \-f\ file ]
+.RB [ file ]
 
 .SH DESCRIPTION
 .B shselect
@@ -37,6 +39,10 @@ Display the bottom bar in reverse video.
 .TP
 .B \-c
 Show cursor in first column instead of reverse video line.
+
+.TP
+.B "\-f file"
+Read input from file instead of stdin
 
 .TP
 .B \-g
