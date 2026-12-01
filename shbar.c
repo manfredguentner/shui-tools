@@ -194,8 +194,9 @@ int main(int argc, char **argv) {
             } else {
               printf("%s;", ecodes[i]);
             }
-            printf("m");
+            /* printf("m"); */
           }
+          printf("m");
         }
 
         for (int i = 0; i < w.ws_col - (fill_count + promptlen); i++) {
@@ -212,8 +213,9 @@ int main(int argc, char **argv) {
               printf("%s;", codes[i]);
             }
           }
-          printf("m");
+          /* printf("m"); */
         }
+        printf("m");
       } 
       /* and print the real payload */  
       for (int i = 0; i < fill_count; i++) {
@@ -233,8 +235,9 @@ int main(int argc, char **argv) {
         } else {
           printf("%s;", ecodes[i]);
         }
-        printf("m");
+        /* printf("m"); */
       }
+      printf("m");
     }
     putchar('\n');
 
