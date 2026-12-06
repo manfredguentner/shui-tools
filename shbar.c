@@ -17,7 +17,7 @@
 #define MAX_PROMPT_LEN 2048
 
 void usage(char *prog) {
-    printf("Usage: %s [-bhilmnruv] [-c char] [-p text]\n", prog);
+    printf("Usage: %s [-bhilmnruvx] [-c char] [-p text]\n", prog);
     printf("  -b         Display bar text in bold\n");
     printf("  -c char    Set the filler char (default: '_').\n");
     printf("  -h         Display this help message\n");
@@ -29,6 +29,7 @@ void usage(char *prog) {
     printf("  -r         Right align\n");
     printf("  -u         Displays bar text underlined\n");
     printf("  -v         Displays bar text in reverse color\n");
+    printf("  -x         Swaps label position for -l and -r\n");
 }
 
 int main(int argc, char **argv) {
@@ -40,6 +41,7 @@ int main(int argc, char **argv) {
     bool rflag = false;
     bool lflag = false;
     bool mflag = false;
+    bool xflag = false;
 
     char fc = ' ';
 
@@ -47,7 +49,7 @@ int main(int argc, char **argv) {
     const char *ecodes[8];
     int code_count = 0;
 
-    while ((op = getopt(argc, argv, "bc:hilmnp:ruv")) != -1) {
+    while ((op = getopt(argc, argv, "bc:hilmnp:ruvx")) != -1) {
         switch (op) {
             case 'b':
                 ecodes[code_count] = "22";
@@ -90,6 +92,9 @@ int main(int argc, char **argv) {
             case 'v':
                 ecodes[code_count] = "27";
                 codes[code_count++] = "7";
+                break;
+            case 'x':
+                xflag = true;
                 break;
             case '?':
               if (optopt == 'c' || optopt == 'p') {
@@ -154,6 +159,13 @@ int main(int argc, char **argv) {
 
     /* standard */
     if (lflag == false && rflag == false) {    
+      if (xflag == true) {
+        for (int i = 0; i < promptlen / 2; i++) {
+          char tmp = prompt[i];
+          prompt[i] = prompt[promptlen -1 -i];
+          prompt[promptlen -1 -i] = tmp;
+        } 
+      }  
       if (mflag == false) {
         printf("%.*s", promptlen, prompt);
         for (int i = 0; i < fill_count; i++) {
@@ -172,10 +184,17 @@ int main(int argc, char **argv) {
 
     /* lflag */
     if (lflag == true && rflag == false) {    
-      printf("%.*s", promptlen, prompt);
-      //for (int i = 0; i < half_fill_count + remain_fill_count; i++) {
-      for (int i = 0; i < fill_count; i++) {
-        putchar(fc);
+      if (xflag == false) {
+        printf("%.*s", promptlen, prompt);
+        //for (int i = 0; i < half_fill_count + remain_fill_count; i++) {
+        for (int i = 0; i < fill_count; i++) {
+          putchar(fc);
+        }
+      } else {
+        for (int i = 0; i < fill_count; i++) {
+          putchar(fc);
+        }
+        printf("%.*s", promptlen, prompt);
       }
     }
 
@@ -194,7 +213,6 @@ int main(int argc, char **argv) {
             } else {
               printf("%s;", ecodes[i]);
             }
-            /* printf("m"); */
           }
           printf("m");
         }
@@ -213,15 +231,21 @@ int main(int argc, char **argv) {
               printf("%s;", codes[i]);
             }
           }
-          /* printf("m"); */
         }
         printf("m");
       } 
       /* and print the real payload */  
-      for (int i = 0; i < fill_count; i++) {
-        putchar(fc);
+      if (xflag == false) {
+        for (int i = 0; i < fill_count; i++) {
+          putchar(fc);
+        }
+        printf("%.*s", promptlen, prompt);
+      } else {
+        printf("%.*s", promptlen, prompt);
+        for (int i = 0; i < fill_count; i++) {
+          putchar(fc);
+        }
       }
-      printf("%.*s", promptlen, prompt);
     }
 
     /* reset ANSI appropriate if needed */
@@ -235,7 +259,6 @@ int main(int argc, char **argv) {
         } else {
           printf("%s;", ecodes[i]);
         }
-        /* printf("m"); */
       }
       printf("m");
     }
