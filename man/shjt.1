@@ -1,0 +1,322 @@
+.TH SHJT 1 "2026-12-14" "shjt 1.0" "User Commands"
+.SH NAME
+shjt \- minimalist JSON tool for POSIX shell scripts
+.SH SYNOPSIS
+.B shjt
+.I command
+.RI [ options ]
+.RI [ path... ]
+.br
+.B shjt get
+.RB [ \-i
+.IR file ]
+.RB [ \-r | \-S ]
+.RB [ \-p ]
+.RI [ path... ]
+.br
+.B shjt set
+.RB [ \-i
+.IR file
+|
+.BR \-N ]
+.RB ( \-s
+.I str
+|
+.B \-j
+.IR json )
+.RB [ \-p ]
+.RI [ path... ]
+.br
+.B shjt del
+.RB [ \-i
+.IR file ]
+.RB [ \-p ]
+.I path...
+.br
+.B shjt len
+.RB [ \-i
+.IR file ]
+.RI [ path... ]
+.br
+.B shjt each
+.RB [ \-i
+.IR file ]
+.RB [ \-r ]
+.RI [ path... ]
+.br
+.B shjt str
+.RB [ \-i
+.IR file ]
+.RB [ \-r ]
+.br
+.B shjt sh
+.RB [ \-i
+.IR file ]
+.RB [ \-h ]
+.RI [ path... ]
+.SH DESCRIPTION
+.B shjt
+is a lightweight C99 utility based on
+.BR cJSON ,
+designed to safely read, modify, generate, and inspect JSON in POSIX
+.B sh
+scripts without requiring a query language or smart functions.
+.PP
+Paths are specified as positional arguments rather than filter expressions (for example,
+.BR "shjt get choices 0 message" ).
+For objects, each argument is interpreted as a case-sensitive key; for arrays, as a zero-based integer index.
+If a key begins with
+.BR \- ,
+the path must be preceded by
+.B \-\- .
+.SH COMMANDS
+.TP
+.B get
+Reads the value or JSON subtree at the specified path (default: root).
+Without
+.B \-r
+or
+.B \-S ,
+valid JSON is written to standard output.
+.TP
+.B set
+Writes a string
+.RB ( \-s )
+or parsed JSON value/subtree
+.RB ( \-j )
+to the specified path.
+Missing intermediate objects are created automatically as
+.B {}.
+If the target is an existing array, a valid index replaces the corresponding element, while
+.B \-
+as the final path segment appends a new element.
+An empty path replaces the entire root document.
+.TP
+.B del
+Deletes the key or array element at the specified path.
+At least one path segment is required.
+.TP
+.B len
+Prints the length of an array (number of elements), object (number of keys), or string (byte length as reported by
+.BR strlen (3)).
+.TP
+.B each
+For arrays, prints each element on its own line (as compact JSON; with
+.B \-r
+strings are unescaped).
+For objects, prints each key name on its own line (as JSON strings; with
+.B \-r
+unescaped).
+.TP
+.B str
+Escapes raw text from
+.I stdin
+or
+.I file
+as a JSON string.
+With
+.B \-r ,
+performs the reverse operation by parsing a JSON string and printing the unescaped contents.
+.TP
+.B sh
+Prints the JSON document or selected subtree as a flat stream of lines (similar to
+.BR gron ),
+allowing paths to be searched with
+.BR grep (1).
+With
+.B \-h ,
+paths are emitted directly in
+.B shjt
+space-separated argument format (using POSIX single quotes where necessary).
+For help on
+.B sh ,
+use
+.B \-\-help
+or
+.BR \-? .
+.SH OPTIONS
+.TP
+.BI \-i " file"
+Read input JSON from
+.I file
+instead of
+.I stdin
+.RB ( \-
+means
+.IR stdin ).
+.TP
+.B \-N
+Only for
+.BR set :
+Start with an empty object
+.BR {} ,
+without reading a base document.
+.TP
+.BI \-s " str"
+Only for
+.BR set :
+Insert
+.I str
+as literal text and automatically escape it as a JSON string.
+If
+.I str
+is
+.BR \- ,
+the value is read from
+.I stdin
+(requires
+.B \-i
+or
+.BR \-N ).
+.TP
+.BI \-j " json"
+Only for
+.BR set :
+Parse
+.I json
+as a JSON value or subtree.
+If
+.I json
+is
+.BR \- ,
+the JSON value is read from
+.I stdin
+(requires
+.B \-i
+or
+.BR \-N ).
+.TP
+.B \-r
+Raw (unescaped) output for strings and object keys.
+For
+.B get ,
+may not be combined with
+.BR \-S .
+.TP
+.B \-S
+Only for
+.BR get :
+Serialize the target node as a JSON-escaped string (for example, for embedding JSON payloads).
+.TP
+.B \-p
+Pretty-print JSON output with indentation and line breaks.
+.TP
+.B \-h
+Display help.
+Exception: with
+.B shjt sh ,
+.B \-h
+enables
+.B shjt
+path output format; help is available through
+.B \-\-help
+or
+.BR \-? .
+.SH "EXIT STATUS"
+.TP
+.B 0
+Success.
+.TP
+.B 1
+Path not found or incompatible JSON type for the requested command.
+.TP
+.B 2
+Option, I/O, or JSON syntax error.
+.SH EXAMPLES
+Inspect paths in a JSON file:
+.PP
+.RS 4
+.nf
+shjt sh \-h < resp.json | grep content
+.fi
+.RE
+.PP
+Read content with escaping removed:
+.PP
+.RS 4
+.nf
+shjt get \-r choices 0 message content < resp.json
+.fi
+.RE
+.PP
+Create a JSON object from shell variables:
+.PP
+.RS 4
+.nf
+shjt set \-N \-s 'Max "Boss"' user name | shjt set \-j 42 user age
+.fi
+.RE
+.PP
+Wrap a large log file from stdin as an escaped JSON string:
+.PP
+.RS 4
+.nf
+cat build.log | shjt set \-N \-s \- log > payload.json
+.fi
+.RE
+.PP
+Iterate over and filter an array of objects in POSIX sh:
+.PP
+.RS 4
+.nf
+shjt each < chat.json | while IFS= read \-r block; do
+    role=$(printf '%s\en' "$block" | shjt get \-r role)
+    if [ "$role" = "user" ]; then
+        printf '%s\en' "$block" | shjt get \-r content
+    fi
+done
+.fi
+.RE
+.PP
+Escape and unescape a single string:
+.PP
+.RS 4
+.nf
+printf '%s' 'Line 1\en"2"' | shjt str
+printf '%s' '"Line 1\en\e"2\e""' | shjt str \-r
+.fi
+.RE
+.PP
+Safely update a file (using a temporary file):
+.PP
+.RS 4
+.nf
+shjt set \-i f.json \-p \-s "new" 2 content > f.tmp && mv f.tmp f.json
+.fi
+.RE
+.SH CAVEATS
+.B shjt
+loads the entire document into memory (no streaming parser).
+Numbers are stored internally by
+.B cJSON
+as
+.I double
+values, so integers larger than 2^53 may lose precision.
+NUL bytes (\eu0000) terminate C strings prematurely.
+.SH BUGS
+Probably.
+
+.SH CREDITS
+JSON parsing and serialization are provided by
+.BR cJSON ,
+originally written by Dave Gamble and maintained by the cJSON contributors.
+
+.UR https://github.com/DaveGamble/cJSON
+https://github.com/DaveGamble/cJSON
+.UE
+
+.SH REPORTING BUGS
+.UR https://github.com/manfredguentner/shui-tools/issues
+https://github.com/manfredguentner/shui-tools/issues
+.UE
+
+.SH COPYRIGHT
+Copyright \(co 2026 Manfred Güntner.
+
+This software is distributed under the BSD 2-Clause License.
+See the LICENSE file for details.
+
+.SH "SEE ALSO"
+.BR sh (1),
+.BR grep (1)
+
