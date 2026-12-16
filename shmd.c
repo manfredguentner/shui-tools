@@ -41,7 +41,7 @@
 #include <stdint.h> 
 
 #include "md4c.h"
-#include "shmdown-style.h"
+#include "shmd-style.h"
 
 /* ---------------- Speicher- & Puffer-Helfer ---------------- */
 
