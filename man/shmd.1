@@ -1,0 +1,96 @@
+.TH SHMD 1 "2026-12-16" "shmd 1.0" "terminal markdown to ANSI filter"
+
+.SH NAME
+shmd \- convert Markdown to ANSI-formatted terminal output
+
+.SH SYNOPSIS
+.B shmd
+.RB [ \-hx ]
+.RB [ \-w " width ]
+.RB [ \-f " file ]
+.RI [ file ]
+
+.SH DESCRIPTION
+.PP
+.B shmd
+is a filter that reads Markdown from a file or from standard
+input and renders it as ANSI-formatted text.
+.PP
+It does not use colors. Only bold, underline, and italic text
+styles are supported.
+.PP
+The filter supports lists, tables, code blocks, and block quotes.
+
+.SH OPTIONS
+
+.TP
+.BI \-f " file"
+Read input from
+.IR file .
+A value of
+.B -
+denotes standard input.
+
+.TP
+.B \-h
+Display a short usage message.
+
+.TP
+.BI \-w " width"
+Format the output to the specified width in columns.
+The program uses the
+.B COLUMNS
+environment variable if available, or determines the terminal
+width automatically.
+
+.TP
+.B \-x
+Extend the filter to recognize the Greek alphabet and some
+LaTeX terms such as
+.BR rightarrow ,
+.BR nabla ,
+and
+.BR infty .
+This is helpful when filtering LLM output.
+
+.SH EXAMPLES
+
+.EX
+cat markdown.md | shmd -w 80
+
+ansi_text=$(shmd < markdown.md)
+.EE
+
+.SH CAVEATS
+.B shmd
+is customizable in
+.IR shmd-style.h .
+
+.SH CREDITS
+Markdown parsing is provided by
+.BR md4c ,
+written by Martin Mitáš.
+
+.UR https://github.com/mity/md4c
+.UE
+
+.SH BUGS
+Probably.
+
+.SH REPORTING BUGS
+
+.UR https://github.com/manfredguentner/shui-tools/issues
+.UE
+
+.SH COPYRIGHT
+Copyright \(co 2026 Manfred Güntner
+.PP
+This software is distributed under the BSD 2-Clause License.
+See the LICENSE file for details.
+
+.SH "SEE ALSO"
+.BR shakey (1)
+.BR shbar (1)
+.BR shedit (1)
+.BR shjt (1)
+.BR shselect (1)
