@@ -1445,7 +1445,7 @@ main(int argc, char **argv) {
     } else if (exit_action == 2) {
       ret_code = 10;
       if (vflag == 1) {
-        if (wflag == 1) {printf("%d ", ret_code); wflag = 0;}
+        if (wflag == 1) {printf("%d ", ret_code * -1); wflag = 0;}
         print_out(sflag, nflag, cursor + 1, lines.items[cursor]);
       }
     } else if (exit_action == 0) {
@@ -1461,7 +1461,7 @@ main(int argc, char **argv) {
 
   /* new -w : print return-code on 'q' (0) oder 'x' (2) */
   if (wflag == 1 && (exit_action == 0 || exit_action == 2)) {
-    printf("%d\n", ret_code);
+    printf("%d\n", ret_code * -1);
   }
 
   free(selected);
