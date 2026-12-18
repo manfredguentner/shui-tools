@@ -99,7 +99,7 @@ Leaving with
 .B x
 or
 .B q
-also print the return code to stdout.
+also print the negated exit status to stdout.
 
 .SH INTERACTIVE KEYS
 While viewing a list, the following keys are available:
@@ -170,8 +170,8 @@ The user exited by pressing \fBx\fR (in selector or pager mode).
 .B 130
 The user aborted by pressing \fBCtrl\-C\fR.
 .PP
-When \fB\-w\fR is specified, the exit status is also printed to standard
-output when exiting with \fBx\fR or \fBq\fR.
+When \fB\-w\fR is specified, the negated exit status is also printed to 
+standard output when exiting with \fBx\fR or \fBq\fR.
 
 .SH BUGS
 Probably.
