@@ -50,7 +50,7 @@ typedef struct {
 static void
 usage(const char *prog) {
   printf(
-      "Usage: %s [-bcghlLmnsv] [-r height] [-p text] [-f file] [file]\n", prog
+      "Usage: %s [-bcghlLmnsvw] [-r height] [-p text] [-f file] [file]\n", prog
   );
   printf("  -b         Display the bottom bar in reverse video\n");
   printf("  -g         Disable the bottom bar\n");
@@ -68,6 +68,8 @@ usage(const char *prog) {
   printf("  -s         Output the selected line text\n");
   printf("  -v         When exiting with 'x' or 'q', output the line\n");
   printf("             currently under the cursor\n");
+  printf("  -w         When exiting with 'x' or 'q', also print the\n");
+  printf("             return code to stdout\n");
 }
 
 static int
@@ -701,6 +703,7 @@ main(int argc, char **argv) {
   int bflag = 0;
   int rvflag = 0;
   int vflag = 0;
+  int wflag = 0;
   int nflag = 0;
   int sflag = 0;
   int lflag = 0;
@@ -712,7 +715,7 @@ main(int argc, char **argv) {
   int pret = 0;
   const char *filename = NULL;
 
-  while ((op = getopt(argc, argv, "bcf:ghlLmnsvr:p:")) != -1) {
+  while ((op = getopt(argc, argv, "bcf:ghlLmnsvwr:p:")) != -1) {
     char *end;
 
     switch (op) {
@@ -743,6 +746,9 @@ main(int argc, char **argv) {
         break;
       case 'v':
         vflag = 1;
+        break;
+      case 'w':
+        wflag = 1;
         break;
       case 'n':
         nflag = 1;
@@ -1437,18 +1443,25 @@ main(int argc, char **argv) {
       }
       ret_code = 0;
     } else if (exit_action == 2) {
-      if (vflag == 1) {
-        print_out(sflag, nflag, cursor + 1, lines.items[cursor]);
-      }
       ret_code = 10;
-    } else if (exit_action == 0) {
       if (vflag == 1) {
+        if (wflag == 1) {printf("%d ", ret_code); wflag = 0;}
         print_out(sflag, nflag, cursor + 1, lines.items[cursor]);
       }
+    } else if (exit_action == 0) {
       ret_code = 0;
+      if (vflag == 1) {
+        if (wflag == 1) {printf("%d ", ret_code); wflag = 0;}
+        print_out(sflag, nflag, cursor + 1, lines.items[cursor]);
+      }
     }
   } else if (exit_action == 2) {
     ret_code = 10;
+  }
+
+  /* new -w : print return-code on 'q' (0) oder 'x' (2) */
+  if (wflag == 1 && (exit_action == 0 || exit_action == 2)) {
+    printf("%d\n", ret_code);
   }
 
   free(selected);
