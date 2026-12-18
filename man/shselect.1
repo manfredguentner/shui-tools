@@ -5,7 +5,7 @@ shselect \- terminal selector and pager
 
 .SH SYNOPSIS
 .B shselect
-.RB [ \-bcfghlLmnsv ]
+.RB [ \-bcfghlLmnsvw ]
 .RB [ \-r\ height ]
 .RB [ \-p\ text ]
 .RB [ \-f\ file ]
@@ -93,6 +93,14 @@ or
 .B q
 also returns the string the cursor was on.
 
+.TP
+.B \-w
+Leaving with
+.B x
+or
+.B q
+also print the return code to stdout.
+
 .SH INTERACTIVE KEYS
 While viewing a list, the following keys are available:
 
@@ -145,11 +153,28 @@ Use as a pager:
 shselect -l < file.txt
 .fi
 
+.SH EXIT STATUS
+.TP
+.B 0
+Success: the help message was displayed (\fB\-h\fR), a selection was
+confirmed with \fBEnter\fR, or the user exited with \fBq\fR.
+.TP
+.B 1
+An error occurred (invalid option, no input data, I/O or memory
+allocation failure, or failure to initialize the terminal / query the
+cursor position).
+.TP
+.B 10
+The user exited by pressing \fBx\fR (in selector or pager mode).
+.TP
+.B 130
+The user aborted by pressing \fBCtrl\-C\fR.
+.PP
+When \fB\-w\fR is specified, the exit status is also printed to standard
+output when exiting with \fBx\fR or \fBq\fR.
+
 .SH BUGS
 Probably.
-
-.SH AUTHOR
-Written by Manfred Güntner.
 
 .SH REPORTING BUGS
 .UR https://github.com/manfredguentner/shui-tools/issues
