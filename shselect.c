@@ -66,8 +66,8 @@ usage(const char *prog) {
   printf("  -r height  Number of visible rows \n");
   printf("             (default: 4, or full screen with -l)\n");
   printf("  -s         Output the selected line text\n");
-  printf("  -v         When exiting with 'x' or 'q', output the line\n");
-  printf("             currently under the cursor\n");
+  printf("  -v         Also exit on 'a'-'z' and prefix output lines with\n");
+  printf("             the pressed key and the line under the cursor\n");
   printf("  -w         When exiting with 'x' or 'q', also print the\n");
   printf("             return code to stdout\n");
 }
@@ -685,7 +685,10 @@ write_truncated(int fd, const char *text, size_t avail_cols, int ansi_aware) {
 }
 
 static void
-print_out(int s, int n, size_t pos, char *line) {
+print_out(char key, int s, int n, size_t pos, char *line) {
+  if (key != 0) {
+    printf("%c ", key);
+  }
   if ((n == 1 && s == 1) || (n == 0 && s == 0)) {
     printf("%zu %s\n", pos, line);
   } else if (n == 1 && s == 0) {
@@ -1067,8 +1070,10 @@ main(int argc, char **argv) {
     top_line = 0;
   }
 
+  char exit_key = 0;
   int exit_action = 0;
-  /* 0 = quit (return 0), 1 = select (ENTER), 2 = abort (return 10), 3 = Ctrl-C (return 130) */
+  /* 0 = quit (return 0), 1 = select (ENTER), 2 = abort (return 10),
+     3 = Ctrl-C (return 130), 4 = hotkey a-z (return 0) */
   int running = 1;
 
   /* main loop */
@@ -1293,17 +1298,20 @@ main(int argc, char **argv) {
       /* Selector-Tasten */
       if (c == '\n' || c == '\r') {
         exit_action = 1;
+        exit_key = '-';
         running = 0;
       } else if (c == 'q') {
         exit_action = 0;
+        exit_key = 'q';
         running = 0;
       } else if (c == 'x') {
         exit_action = 2;
+        exit_key = 'x';
         running = 0;
       } else if (c == 3) {
         exit_action = 3;
         running = 0;
-      } else if (c == 'm' || c == 's' || c == '+') {
+      } else if (c == ' ' || c == '+') {
         if (multi == 1) {
           /* toggle multi-select on current line */
           if (selected[cursor]) {
@@ -1314,6 +1322,10 @@ main(int argc, char **argv) {
             selected_count++;
           }
         }
+      } else if (vflag && c >= 'a' && c <= 'z') {
+        exit_action = 4;
+        exit_key = c;
+        running = 0;
       } else if (c == '\x1B') {
         /* check if escape sequence follows */
         fd_set kfds;
@@ -1430,37 +1442,38 @@ main(int argc, char **argv) {
   if (exit_action == 3) {
     ret_code = 130;
   } else if (!lflag) {
-    if (exit_action == 1) {
+    int do_print = 0;
+    if (exit_action == 1 || exit_action == 4) {
+      ret_code = 0;
+      do_print = 1;
+    } else if (exit_action == 2) {
+      ret_code = 10;
+      do_print = (vflag == 1);
+    } else if (exit_action == 0) {
+      ret_code = 0;
+      do_print = (vflag == 1);
+    }
+
+    if (do_print) {
+      char key = vflag ? exit_key : 0;
       if (selected_count > 0) {
         size_t i;
         for (i = 0; i < lines.count; i++) {
           if (selected[i]) {
-            print_out(sflag, nflag, i + 1, lines.items[i]);
+            print_out(key, sflag, nflag, i + 1, lines.items[i]);
           }
         }
       } else {
-        print_out(sflag, nflag, cursor + 1, lines.items[cursor]);
-      }
-      ret_code = 0;
-    } else if (exit_action == 2) {
-      ret_code = 10;
-      if (vflag == 1) {
-        if (wflag == 1) {printf("%d ", ret_code * -1); wflag = 0;}
-        print_out(sflag, nflag, cursor + 1, lines.items[cursor]);
-      }
-    } else if (exit_action == 0) {
-      ret_code = 0;
-      if (vflag == 1) {
-        if (wflag == 1) {printf("%d ", ret_code); wflag = 0;}
-        print_out(sflag, nflag, cursor + 1, lines.items[cursor]);
+        print_out(key, sflag, nflag, cursor + 1, lines.items[cursor]);
       }
     }
   } else if (exit_action == 2) {
     ret_code = 10;
   }
 
-  /* new -w : print return-code on 'q' (0) oder 'x' (2) */
-  if (wflag == 1 && (exit_action == 0 || exit_action == 2)) {
+  /* -w : print return-code on 'q' (0) or 'x' (2) (not with -v in selector mode) */
+  if (wflag == 1 && (exit_action == 0 || exit_action == 2) &&
+      (lflag || !vflag)) {
     printf("%d\n", ret_code * -1);
   }
 
