@@ -87,10 +87,7 @@ By default, both the line number and the line content are returned.
 
 .TP
 .B \-v
-Leaving with
-.B x
-or
-.B q
+Also exit on 'a'-'z' and prefix output lines with the pressed key and
 also returns the string the cursor was on.
 
 .TP
@@ -99,7 +96,7 @@ Leaving with
 .B x
 or
 .B q
-also print the negated exit status to stdout.
+also print the negated exit status to stdout. Ignored with -v
 
 .SH INTERACTIVE KEYS
 While viewing a list, the following keys are available:
@@ -117,7 +114,7 @@ _
 Enter|Select and exit
 q|Exit without selection (return 0)
 x|Exit without selection (return 10)
-m, s, +|Toggle mark (multiselect mode only)
+space, +|Toggle mark (multiselect mode only)
 .TE
 
 Exiting with
