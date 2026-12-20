@@ -1,0 +1,112 @@
+.TH SHREAD 1 "2026" "shui-tools" "User Commands"
+.SH NAME
+shread \- read a specific number of lines from files or standard input
+.SH SYNOPSIS
+.B shread
+.RB [ \-hm ]
+.RB [ \-n
+.IR nline ]
+.RI [ file ...]
+.SH DESCRIPTION
+.B shread
+is a utility designed to read and output a specified number of
+lines from files or standard input.
+.PP
+It is specifically optimized for use in shell scripts, such as
+within while loops, because it ensures that the last line is
+processed correctly even if it does not end with a newline character.
+.PP
+Unlike some standard tools,
+.B shread
+ensures that if a file ends without a trailing newline, the
+content of that last line is still output as a complete line
+before the tool returns an exit status of 0.
+.PP
+This little utility exists mainly because the Plan 9 rc shell
+lacks a built-in read command. While it can be used with any
+shell, it is first and foremost a small homage to Plan 9's rc.
+
+.B shedit
+is part of the
+.B shui-tools
+collection.
+
+.SH OPTIONS
+.TP
+.B \-h
+Display the usage information and exit.
+.TP
+.B \-m
+Enable multi-line mode. Ignore the line limit specified by
+.B \-n
+and continue reading until the end of the input.
+.TP
+.BI \-n " nline"
+Read and output only the first
+.I nline
+lines.
+.I nline
+must be a non-negative integer.
+.SH FILES
+.TP
+.B \-
+Represents standard input (STDIN).
+.SH EXIT STATUS
+.TP
+.B 0
+Success. All requested lines were read and printed.
+.TP
+.B 1
+End of input reached before the number of lines specified by
+.B \-n
+was reached (when
+.B \-m
+is not set).
+.TP
+.B 2
+A system error occurred, such as file not found, permission
+denied, or out of memory.
+.SH EXAMPLES
+
+Reading lines in the Plan 9 rc shell
+.PP
+The following example demonstrates how to read lines using
+.B shread
+in the Plan 9 rc shell:
+.PP
+.nf
+while (line = `` $nl {shread}; ~ $bqstatus 0) {
+    if (~ $#line 0) line = ''
+    echo -- $line
+}
+.fi
+
+.TP
+.B shread \-n 5 file.txt
+Print the first 5 lines of
+.IR file.txt .
+.TP
+.B shread \-m \-n 100 file.txt
+Print all lines of
+.IR file.txt ,
+ignoring the limit of 100.
+.TP
+.B cat data.txt | shread \-n 20
+Read from standard input and print the first 20 lines.
+.SH REPORTING BUGS
+Report bugs at:
+.PP
+.UR https://github.com/manfredguentner/shui-tools/issues
+.UE
+.SH COPYRIGHT
+Copyright \(co 2026 Manfred Güntner.
+.PP
+This software is distributed under the BSD 2-Clause License;
+see the LICENSE file.
+.SH SEE ALSO
+.BR shakey (1),
+.BR shbar (1),
+.BR shedit (1),
+.BR shjt (1),
+.BR shmd (1),
+.BR shselect (1)
