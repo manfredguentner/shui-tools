@@ -17,7 +17,7 @@
 #include <getopt.h>
 
 void usage(const char *prog) {
-  printf("Usage: %s -t timeout [-bnsc][-t timeout][-p text]\n", prog);
+  printf("Usage: %s -t timeout [-bnrsc][-t timeout][-p text]\n", prog);
   printf("  -h    Show this help\n");
   printf("  -t    time to sleep in seconds. Fractional values are allowed.\n");
   printf("        0 is maximum wait. Maximum is one year.\n");
@@ -26,6 +26,7 @@ void usage(const char *prog) {
   printf("  -c    Turns cursor on\n");
   printf("  -n    Output is the hexadecimal sequence\n");
   printf("  -s    Output is the key-mapping\n");
+  printf("  -r    Does not reset cursor position\n");
 }
 
 /* help function to determine Modifier-Prefixes (xterm CSI Standard) */
@@ -445,12 +446,15 @@ int main(int argc, char **argv) {
   int promptlen = 0;
   int bflag = 1;
   int cflag = 0;
-  int rflag = 0;
-  int xflag = 0;
   int nflag = 0;
   int sflag = 0;
+  int rflag = 0;
 
-  while ((op = getopt(argc, argv, "cbhnst:p:")) != -1) {
+ /*  int rflag = 0;
+  int xflag = 0; 
+ */
+
+  while ((op = getopt(argc, argv, "cbhnrst:p:")) != -1) {
     switch (op) {
       case 'c':
         /* hide cursor on/off */
@@ -465,6 +469,9 @@ int main(int argc, char **argv) {
         break;
       case 'n':
         nflag = 1;
+        break;
+      case 'r':
+        rflag = 1;
         break;
       case 's':
         sflag = 1;
@@ -568,7 +575,9 @@ int main(int argc, char **argv) {
                                      rawkey, sizeof(rawkey));
 
     /* empty line, Cursor activate & Terminal reset */
-    write(td, "\033[2K\r", 5);
+    if (rflag == 0) {
+      write(td, "\033[2K\r", 5);
+    }
     if (cflag == 0) {
       write(td, "\033[?25h", 6);
     }
@@ -603,7 +612,9 @@ int main(int argc, char **argv) {
   /* end of output */
   } else {
     /* Timeout: empty line & Terminal reset */
-    write(td, "\033[2K\r", 5);
+    if (rflag == 0) {
+      write(td, "\033[2K\r", 5);
+    }
     if (cflag == 0) {
       write(td, "\033[?25h", 6);
     }
