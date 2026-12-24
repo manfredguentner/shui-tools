@@ -456,21 +456,32 @@ static void next_visual_row(const char *s, size_t len, size_t start,
   int col = 0;
   int wrapped = 0;
 
-  while (p < len) {
-    if (s[p] == '\n') {
-      break;
-    }
-    int w = 0;
-    size_t glen = utf8_next_grapheme(s, len, p, &w);
-    if (glen == 0) break;
+size_t last_break = start;
+int has_break = 0;
 
-    if (col > 0 && col + w > view_width) {
-      wrapped = 1;
-      break;
-    }
-    col += w;
-    p += glen;
+while (p < len) {
+  if (s[p] == '\n') {
+    break;
   }
+  int w = 0;
+  size_t glen = utf8_next_grapheme(s, len, p, &w);
+  if (glen == 0) break;
+
+  if (col > 0 && col + w > view_width) {
+    wrapped = 1;
+    if (wrap == 2 && has_break) {
+      p = last_break;
+    }
+    break;
+  }
+  col += w;
+  p += glen;
+
+  if (wrap == 2 && glen == 1 && s[p - 1] == ' ') {
+    last_break = p;
+    has_break = 1;
+  }
+}
 
   *row_end_out = p;
   *wrapped_out = wrapped;
@@ -1036,7 +1047,7 @@ int main(int argc, char **argv) {
   int op;
   opterr = 0;
  
-  while ((op = getopt(argc, argv, "bghop:r:wx")) != -1) {
+  while ((op = getopt(argc, argv, "bghop:r:wWx")) != -1) {
     char *end;
  
     switch (op) {
@@ -1080,6 +1091,9 @@ int main(int argc, char **argv) {
         break;
       case 'w':
         wrap = 1;
+        break;
+      case 'W':
+        wrap = 2;
         break;
       case '?':
         if (optopt == 'r' || optopt == 'p')
@@ -1306,7 +1320,8 @@ int main(int argc, char **argv) {
       if (!in_wait_byte(&in, &seq0, in_paste ? 20 : 200)) {
         if (!in_paste) {
           unsigned char c1 = 0;
-          if (in_wait_byte(&in, &c1, 1300)) {
+          /* esc time 1300 */
+          if (in_wait_byte(&in, &c1, 900)) {
             /* We have two timeouts. ESC as about or as sequence */
             /* set it to c1 and process it later down */
             esc_cmd = c1;
