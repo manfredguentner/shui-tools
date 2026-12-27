@@ -54,8 +54,8 @@ static void usage(FILE *out, char *prog) {
   "         Print array items or object keys per line\n"
   " str   [-i file] [-r]\n"
   "         Escape raw text to JSON string (or -r unescape)\n"
-  " sh    [-i file] [-h] [path...]\n"
-  "         Print flattened paths (-h: path format helper)\n"
+  " sh    [-i file] [-d] [path...]\n"
+  "         Print flattened paths (-d: direct path format)\n"
   "\n"
   "Options:\n"
   " -i file   Read input JSON from file (default: stdin, '-' = stdin)\n"
@@ -67,8 +67,8 @@ static void usage(FILE *out, char *prog) {
   " -r        Raw / unescaped output (for strings/keys)\n"
   " -S        Stringify node as escaped JSON string\n"
   " -p        Pretty-print JSON output\n"
-  " -h        Show help (for 'sh': output paths the tool uses;\n"
-  "           use --help or -? for help)\n", prog);
+  " -d        Direct path format (for 'sh': output paths the tool uses)\n"
+  " -h        Show help\n", prog);
 }
 
 static char *read_all(FILE *fp) {
@@ -232,6 +232,69 @@ static bool del_path(cJSON *root, int argc, char **argv) {
   return false;
 }
 
+static void print_indent(int depth) {
+  for (int i = 0; i < depth; i++) {
+    fputs("  ", stdout); /* oder fputc('\t', stdout) für Tabs */
+  }
+}
+
+static bool print_json_key(const char *key) {
+  cJSON *k = cJSON_CreateString(key ? key : "");
+  if (!k) return false;
+  char *esc = cJSON_PrintUnformatted(k);
+  cJSON_Delete(k);
+  if (!esc) return false;
+  fputs(esc, stdout);
+  cJSON_free(esc);
+  return true;
+}
+
+static bool print_pretty(const cJSON *node, int depth) {
+  if (cJSON_IsObject(node)) {
+    if (!node->child) {
+      fputs("{}", stdout);
+      return true;
+    }
+    fputs("{\n", stdout);
+    cJSON *el = NULL;
+    cJSON_ArrayForEach(el, node) {
+      print_indent(depth + 1);
+      if (!print_json_key(el->string)) return false;
+      fputs(": ", stdout);
+      if (!print_pretty(el, depth + 1)) return false;
+      if (el->next) fputc(',', stdout);
+      fputc('\n', stdout);
+    }
+    print_indent(depth);
+    fputc('}', stdout);
+    return true;
+  }
+
+  if (cJSON_IsArray(node)) {
+    if (!node->child) {
+      fputs("[]", stdout);
+      return true;
+    }
+    fputs("[\n", stdout);
+    cJSON *el = NULL;
+    cJSON_ArrayForEach(el, node) {
+      print_indent(depth + 1);
+      if (!print_pretty(el, depth + 1)) return false;
+      if (el->next) fputc(',', stdout);
+      fputc('\n', stdout);
+    }
+    print_indent(depth);
+    fputc(']', stdout);
+    return true;
+  }
+
+  char *val = cJSON_PrintUnformatted(node);
+  if (!val) return false;
+  fputs(val, stdout);
+  cJSON_free(val);
+  return true;
+}
+
 static bool print_node(const cJSON *node, bool raw, bool stringify, bool pretty) {
   if (stringify) {
     char *tmp = cJSON_PrintUnformatted(node);
@@ -251,8 +314,13 @@ static bool print_node(const cJSON *node, bool raw, bool stringify, bool pretty)
     puts(node->valuestring ? node->valuestring : "");
     return true;
   }
+  if (pretty) {
+    bool ok = print_pretty(node, 0);
+    if (ok) putchar('\n');
+    return ok && !ferror(stdout);
+  }
 
-  char *out = pretty ? cJSON_Print(node) : cJSON_PrintUnformatted(node);
+  char *out = cJSON_PrintUnformatted(node);
   if (!out) return false;
   puts(out);
   cJSON_free(out);
@@ -692,22 +760,12 @@ static int cmd_sh(int argc, char **argv) {
   bool jt_fmt = false;
   int opt;
 
-  if (argc > 1 && strcmp(argv[1], "--help") == 0) {
-    usage(stdout, argv[0]);
-    return 0;
-  }
-
   optind = 1;
-  while ((opt = getopt(argc, argv, "i:h?")) != -1) {
+  while ((opt = getopt(argc, argv, "i:dh")) != -1) {
     switch (opt) {
             case 'i': infile = optarg; break;
-            case 'h': jt_fmt = true; break;
-            case '?':
-                if (optopt == '?') {
-                    usage(stdout, argv[0]);
-                    return 0;
-                }
-                return 2;
+            case 'd': jt_fmt = true; break;
+            case 'h': usage(stdout, argv[0]); return 0;
             default: return 2;
     }
   }
@@ -755,7 +813,7 @@ static int cmd_sh(int argc, char **argv) {
   }
 
   if (!cur) {
-    fprintf(stderr, "jt sh: path not found\n");
+    fprintf(stderr, "shjt sh: path not found\n");
     free(prefix);
     cJSON_Delete(root);
     return 1;
@@ -787,7 +845,7 @@ int main(int argc, char **argv) {
   if (strcmp(cmd, "str") == 0)  return cmd_str(argc - 1, argv + 1);
   if (strcmp(cmd, "sh") == 0)   return cmd_sh(argc - 1, argv + 1);
 
-  fprintf(stderr, "jt: unknown command '%s'\n", cmd);
+  fprintf(stderr, "shjt: unknown command '%s'\n", cmd);
   usage(stderr, argv[0]);
   return 2;
 }
