@@ -119,20 +119,15 @@ With
 performs the reverse operation by parsing a JSON string and printing the unescaped contents.
 .TP
 .B sh
-Prints the JSON document or selected subtree as a flat stream of lines ,
-allowing paths to be searched with
+Prints the JSON document or selected subtree as a flat stream of
+lines, allowing paths to be searched with
 .BR grep (1).
 With
-.B \-h ,
+.BR \-d ,
 paths are emitted directly in
 .B shjt
-space-separated argument format (using POSIX single quotes where necessary).
-For help on
-.B sh ,
-use
-.B \-\-help
-or
-.BR \-? .
+space-separated argument format
+(using POSIX single quotes where necessary).
 .SH OPTIONS
 .TP
 .BI \-i " file"
@@ -200,17 +195,15 @@ Serialize the target node as a JSON-escaped string (for example, for embedding J
 .B \-p
 Pretty-print JSON output with indentation and line breaks.
 .TP
+.B \-d
+Direct path format (for
+.BR sh ):
+emit paths directly in
+.B shjt
+space-separated argument format.
+.TP
 .B \-h
 Display help.
-Exception: with
-.B shjt sh ,
-.B \-h
-enables
-.B shjt
-path output format; help is available through
-.B \-\-help
-or
-.BR \-? .
 .SH "EXIT STATUS"
 .TP
 .B 0
