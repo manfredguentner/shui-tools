@@ -66,7 +66,7 @@ usage(const char *prog) {
   printf("  -r height  Number of visible rows \n");
   printf("             (default: 4, or full screen with -l)\n");
   printf("  -s         Output the selected line text\n");
-  printf("  -v         Also exit on 'a'-'z' and prefix output lines with\n");
+  printf("  -v         Also exit on '0'-'9' and prefix output lines with\n");
   printf("             the pressed key and the line under the cursor\n");
   printf("  -w         When exiting with 'x' or 'q', also print the\n");
   printf("             return code to stdout\n");
@@ -698,6 +698,37 @@ print_out(char key, int s, int n, size_t pos, char *line) {
   }
 }
 
+static void
+selector_page_up(size_t *cursor, size_t *top_line, size_t page) {
+  if (*top_line > 0) {
+    size_t new_top = (*top_line > page) ? (*top_line - page) : 0;
+    size_t delta = *top_line - new_top;
+    *top_line = new_top;
+    *cursor = (*cursor > delta) ? (*cursor - delta) : 0;
+  } else {
+    *cursor = 0;
+  }
+}
+
+static void
+selector_page_down(size_t *cursor, size_t *top_line, size_t page,
+                   size_t max_top, size_t count) {
+  if (*top_line < max_top) {
+    size_t new_top = *top_line + page;
+    if (new_top > max_top) {
+      new_top = max_top;
+    }
+    size_t delta = new_top - *top_line;
+    *top_line = new_top;
+    *cursor += delta;
+    if (*cursor >= count) {
+      *cursor = count - 1;
+    }
+  } else {
+    *cursor = count - 1;
+  }
+}
+
 int
 main(int argc, char **argv) {
   int op;
@@ -1073,7 +1104,7 @@ main(int argc, char **argv) {
   char exit_key = 0;
   int exit_action = 0;
   /* 0 = quit (return 0), 1 = select (ENTER), 2 = abort (return 10),
-     3 = Ctrl-C (return 130), 4 = hotkey a-z (return 0) */
+     3 = Ctrl-C (return 130), 4 = hotkey 0-9 (return 0) */
   int running = 1;
 
   /* main loop */
@@ -1199,13 +1230,14 @@ main(int argc, char **argv) {
         if (top_line > 0) {
           top_line--;
         }
-      } else if (c == ' ' || c == 'f') {
+//      } else if (c == ' ' || c == 'f' || c == 6 /* Ctrl-F */) {
+      } else if (c == ' ' || c == 'f' ||c == 'l' || c == 6 /* Ctrl-F */) {
         if (top_line + page < max_top) {
           top_line += page;
         } else {
           top_line = max_top;
         }
-      } else if (c == 'b') {
+      } else if (c == 'b' || c == 'h' || c == 2 /* Ctrl-B */) {
         if (top_line > page) {
           top_line -= page;
         } else {
@@ -1322,7 +1354,20 @@ main(int argc, char **argv) {
             selected_count++;
           }
         }
-      } else if (vflag && c >= 'a' && c <= 'z') {
+      } else if (c == 2 /* Ctrl-B */ || c == 'h') {
+        selector_page_up(&cursor, &top_line, (size_t)visible_rows);
+      } else if (c == 6 /* Ctrl-F */ || c == 'l') {
+        selector_page_down(&cursor, &top_line, (size_t)visible_rows,
+                           max_top, lines.count);
+      } else if (c == 'j') {
+        if (cursor + 1 < lines.count) {
+          cursor++;
+        }
+      } else if (c == 'k') {
+        if (cursor > 0) {
+          cursor--;
+        }
+      } else if (vflag && c >= '0' && c <= '9') {
         exit_action = 4;
         exit_key = c;
         running = 0;
@@ -1363,29 +1408,13 @@ main(int argc, char **argv) {
                 }
               } else if (strcmp(csi, "5~") == 0 || strcmp(csi, "D") == 0) {
                 /* PageUp */
-                size_t page = (size_t)visible_rows;
-                if (top_line > 0) {
-                  size_t new_top = (top_line > page) ? (top_line - page) : 0;
-                  size_t delta = top_line - new_top;
-                  top_line = new_top;
-                  cursor -= delta;
-                } else {
-                  cursor = 0;
-                }
+                selector_page_up(&cursor, &top_line, (size_t)visible_rows);
               } else if (strcmp(csi, "6~") == 0 || strcmp(csi, "C") == 0) {
                 /* PageDown */
-                size_t page = (size_t)visible_rows;
-                if (top_line < max_top) {
-                  size_t new_top = top_line + page;
-                  if (new_top > max_top) {
-                    new_top = max_top;
-                  }
-                  size_t delta = new_top - top_line;
-                  top_line = new_top;
-                  cursor += delta;
-                } else {
-                  cursor = lines.count - 1;
-                }
+                selector_page_down(&cursor, &top_line, (size_t)visible_rows,
+                                   max_top, lines.count);
+
+
               } else if (strcmp(csi, "H") == 0 || strcmp(csi, "1~") == 0 ||
                          strcmp(csi, "7~") == 0) {
                 /* Home */
