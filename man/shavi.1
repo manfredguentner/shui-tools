@@ -1,0 +1,193 @@
+.TH SHAVI 1 "2026-12-29" "shavi" "User Commands"
+.SH NAME
+shavi \- lightweight, vi\-like UTF\-8 terminal text editor
+.SH SYNOPSIS
+.B shavi
+.RB [ \-h ]
+.RB [ \-r
+.IR height ]
+.RI [ file ]
+.SH DESCRIPTION
+.B shavi
+is a modal terminal text editor in the style of
+.BR vi (1)
+with support for UTF\-8, grapheme clusters, wide characters (e.g., CJK and emojis),
+horizontal scrolling, undo/redo, marks, search, and Ex commands with line ranges
+and shell piping.
+.PP
+On startup, the editor enters
+.B Command mode
+with an empty buffer or loads the specified
+.IR file .
+.SH OPTIONS
+.TP
+.B \-h
+Display the usage summary and exit.
+.TP
+.BI \-r " height"
+Set the height of the visible viewport in text rows:
+.RS
+.TP
+.B \-1
+Dynamic height (default). The viewport grows with the file content.
+.TP
+.B 0
+Use the full available terminal height.
+.TP
+.I > 0
+Fixed height in text rows (clamped to the terminal maximum).
+.RE
+.SH KEY BINDINGS
+Most commands in Command mode accept an optional leading repeat count
+(\fIcount\fR).
+.SS Navigation (Command Mode)
+.TP
+.B h, j, k, l / Arrow keys
+Move the cursor left, down, up, or right.
+.TP
+.B 0 / $
+Jump to the beginning or end of the current line.
+.TP
+.B w / b
+Move forward or backward by one word.
+.TP
+.BI t c
+Jump to the character immediately before the next occurrence of
+.I c
+on the current line.
+.TP
+.B %
+Jump to the matching bracket (\fB()\fR, \fB[]\fR, \fB{}\fR).
+.TP
+.B G
+Jump to the last line (or to line \fIcount\fR if given).
+.TP
+.B Ctrl\-F / Page Down, Ctrl\-B / Page Up
+Scroll forward or backward by one page.
+.SS Insert & Editing
+.TP
+.B i / I
+Enter Insert mode before the cursor or at the beginning of the line.
+.TP
+.B a / A
+Enter Insert mode after the cursor or at the end of the line.
+.TP
+.B o / O
+Open a new line below or above the current line and enter Insert mode.
+.TP
+.B Esc
+Leave Insert mode and return to Command mode.
+.TP
+.B x
+Delete the character under the cursor.
+.TP
+.B dd / dw / d$ / D
+Delete the current line, next word, or to the end of the line.
+.TP
+.B cc / cw / c$ / C
+Delete the current line, next word, or to the end of the line and enter Insert mode.
+.TP
+.B J
+Join the current line with the following line.
+.TP
+.B >> / <<
+Indent or unindent line(s).
+.TP
+.B ~
+Toggle character case (including Latin\-1 umlauts).
+.TP
+.B yy / p
+Yank (copy) line(s) or paste after the cursor / below the current line.
+.TP
+.B u / U
+Undo/redo the last change (\fBu\fR) or revert the current line (\fBU\fR).
+.TP
+.B .
+Repeat the last change.
+.SS Search & Marks
+.TP
+.BI / pattern " , ?" pattern
+Search forward or backward for \fIpattern\fR (with wrap\-around).
+.TP
+.B n / N
+Repeat the search in the same or opposite direction.
+.TP
+.BI m a
+Set mark \fIa\fR (\fBa\fR\-\fBz\fR) at the current cursor position.
+.TP
+.BI ' a " , `" a
+Jump to the line or exact position of mark \fIa\fR.
+.SH EX COMMANDS (:)
+Ex commands accept optional line ranges such as \fB%\fR (entire buffer),
+\fB.\fR (current line), \fB$\fR (last line), \fB'a\fR (mark), and
+\fIstart\fR,\fIend\fR.
+.TP
+.B :q / :q!
+Quit the editor, or force quit without saving.
+.TP
+.BI :w " [file]"
+Write the entire buffer or specified range to a file.
+.TP
+.BI :wq " [file]"
+Write the buffer and quit.
+.TP
+.BI :e " [file]" " / :e!" " [file]"
+Open a file (with \fB!\fR ignoring unsaved changes).
+.TP
+.BI :r " [file]" " / :r !" cmd
+Read a file or the output of \fIcmd\fR and insert it after the current line.
+.TP
+.BI :w " !" cmd
+Pipe the buffer or range to the shell command \fIcmd\fR.
+.TP
+.BI :! cmd " / :" range ! cmd
+Execute an external shell command or filter a line range through \fIcmd\fR.
+.TP
+.BI :s /old/new/ [g]
+Substitute text (optionally globally per line with \fBg\fR).
+.TP
+.B :d / :y / :j
+Delete, yank, or join the specified line range.
+.TP
+.B :set list / :set nolist
+Show or hide invisible characters (\fB^I\fR for tab, \fB$\fR for end of line).
+.SH FILES
+.TP
+.I ~/.shavirc
+Global configuration file.
+.TP
+.I ./.shavirc
+Local configuration file in the working directory (overrides global settings).
+.PP
+Supported options in \fI.shavirc\fR (comments start with \fB#\fR or \fB"\fR):
+.RS
+.TP
+.B set expandtab
+Expand tabs to spaces in Insert mode and when indenting.
+.TP
+.BI set\ tabstop= N
+Set the display width of a tab character (default: 8).
+.TP
+.BI set\ shiftwidth= N
+Set the indentation width for \fB>>\fR/\fB<<\fR (default: \fItabstop\fR).
+.RE
+.SH REPORTING BUGS
+.LP
+.EX
+   https://github.com/manfredguentner/shui-tools/issues
+.EE
+.SH COPYRIGHT
+.LP
+.EX
+   Copyright © 2026 Manfred Güntner.
+   This software is distributed under the BSD 2-Clause License;
+   see the LICENSE file.
+.EE
+.SH "SEE ALSO"
+.BR shakey (1)
+.BR shbar (1)
+.BR shjt (1)
+.BR shmd (1)
+.BR shselect (1)
+.BR shread (1)
+.BR shedit (1)
