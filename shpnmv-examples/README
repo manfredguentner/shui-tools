@@ -1,0 +1,14 @@
+
+# Some examples what to do with shpnmv
+
+sh and rc shell scripts may be chmod +x or run with sh script.sh or 
+rc script.rc.
+
+I use Byron Rakitzis rc for Unix.
+
+lisp scripts:
+
+sbcl --script barnsley_anim.lisp | shpnmv -l -d -t "Barnsley"
+sbcl --script barnsley.lisp | shpnmv -t "Barnsley" -o fern.ppm
+
+cymatics.sh uses ffplay for sound.

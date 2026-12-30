@@ -1,0 +1,192 @@
+.TH SHPNMV 1 "December 2026" "shpnmv 1.0" "User Commands"
+.SH NAME
+shpnmv \- lightweight streaming Netpbm (P1\-P6) viewer for X11
+.SH SYNOPSIS
+.B shpnmv
+[\fB\-d\fR]
+[\fB\-l\fR]
+[\fB\-s\fR \fIfactor\fR]
+[\fB\-t\fR \fItitle\fR]
+[\fB\-e\fR \fIevents\fR]
+[\fB\-f\fR \fIfile\fR|\fB\-\fR]
+[\fB\-o\fR|\fB\-O\fR \fIfile\fR|\fB\-\fR]
+[\fB\-T\fR \fIsec\fR]
+.br
+.B shpnmv \-h
+.SH DESCRIPTION
+.B shpnmv
+is a minimal X11 viewer designed for Unix pipelines.
+It reads one or more Netpbm images (\fBP1\fR through \fBP6\fR, including
+16-bit PGM/PPM) from standard input or a file and renders them in a window.
+Using
+.BR poll (2)
+on both the input descriptor and the X11 connection, the window remains
+responsive while waiting for slow generators or subsequent animation frames.
+.PP
+If invoked without \fB\-f\fR and standard input is a terminal (TTY),
+.B shpnmv
+prints a usage summary and exits immediately.
+.SH OPTIONS
+.TP
+.B \-d
+Directview mode: draw each image row to the window as soon as it is read.
+Useful for watching slow renderers (such as \fBawk\fR scripts) in real time.
+Without \fB\-d\fR, frames are displayed only when complete to avoid flicker.
+.TP
+.B \-l
+Show a small green indicator dot in the top-right corner of the window and
+append \fB[LIVE]\fR to the window title until input reaches EOF (or times out).
+The indicator is drawn directly onto the window and is not included in saved
+output images.
+.TP
+.BI \-s " factor"
+Integer pixel scale factor (default: \fB1\fR). Values below 1 are clamped to 1.
+Saved output (\fB\-o\fR/\fB\-O\fR) is always written at the original unscaled
+image resolution.
+.TP
+.BI \-t " title"
+Set the X11 window title (default: \fBshpnmv\fR).
+.TP
+.BI \-e " events"
+Enable line-buffered event reporting on standard output.
+\fIevents\fR is a comma-separated list containing any of
+.BR key ,
+.BR click ,
+.BR rect ,
+.BR move ,
+or
+.BR all .
+When \fB\-e\fR is active, closing the window also emits \fBCLOSE\fR.
+Cannot be combined with \fB\-o \-\fR or \fB\-O \-\fR since both write to
+standard output.
+.TP
+.BI \-f " file|\-"
+Read input from \fIfile\fR, or from standard input when \fB\-\fR is given
+(default: \fB\-\fR).
+.TP
+.BI \-o " file|\-"
+Display the image(s) normally and write the last received frame as a binary
+PPM (\fBP6\fR) to \fIfile\fR (or standard output for \fB\-\fR) upon exit.
+.TP
+.BI \-O " file|\-"
+Headless mode: do not open an X11 window. Read the stream until EOF and write
+the last received frame as a binary PPM (\fBP6\fR) to \fIfile\fR (or standard
+output for \fB\-\fR).
+.TP
+.BI \-T " sec"
+Input timeout in seconds while waiting for data (default: \fB0\fR, no timeout).
+If the timeout expires before the first image is received, \fBshpnmv\fR exits
+with status \fB1\fR. If an image is already displayed, input reading stops and
+the window stays open.
+.TP
+.B \-h
+Display usage information and exit.
+.SH EVENT PROTOCOL
+When \fB\-e\fR is specified, each event is written as a single flushed line to
+standard output. All coordinates are converted to original (unscaled) image
+pixels, accounting for window centering.
+.TP
+.BI "KEY " keysym
+Emitted on key press when \fBkey\fR is enabled (e.g., \fBKEY q\fR,
+\fBKEY Escape\fR). When \fBkey\fR is not enabled, pressing any key closes the
+window.
+.TP
+.BI "CLICK " "button x y"
+Emitted on mouse button press inside the image when \fBclick\fR is enabled.
+Buttons \fB4\fR and \fB5\fR correspond to scroll wheel up and down.
+.TP
+.BI "RECT " "x1 y1 x2 y2"
+Emitted when dragging with button 1 and releasing while \fBrect\fR is enabled.
+A high-contrast selection frame is drawn while dragging. Coordinates are
+normalized so that \fIx1\fR <= \fIx2\fR and \fIy1\fR <= \fIy2\fR.
+.TP
+.BI "MOVE " "x y"
+Emitted when the pointer moves to a different image pixel while \fBmove\fR is
+enabled.
+.TP
+.B CLOSE
+Emitted when the user closes the window via the window manager while any
+\fB\-e\fR flag is active.
+.SH SUPPORTED FORMATS
+.TP
+.B P1 / P4
+PBM (1-bit black and white), ASCII and binary.
+.TP
+.B P2 / P5
+PGM (grayscale, maxval 1\-65535), ASCII and binary.
+.TP
+.B P3 / P6
+PPM (RGB color, maxval 1\-65535), ASCII and binary.
+.SH ENVIRONMENT
+.TP
+.B DISPLAY
+The X11 display to connect to (ignored in \fB\-O\fR headless mode).
+.SH EXIT STATUS
+.TP
+.B 0
+Normal exit.
+.TP
+.B 1
+Invalid arguments, I/O error, display error, or input timeout before the first
+frame.
+.SH EXAMPLES
+View a file scaled by 2x:
+.PP
+.RS
+.nf
+shpnmv \-s 2 \-f image.ppm
+.fi
+.RE
+.PP
+Stream a slow renderer row-by-row with a live indicator:
+.PP
+.RS
+.nf
+sbcl \-\-script barnsley_anim.lisp | shpnmv \-d \-l \-t "Barnsley"
+.fi
+.RE
+.PP
+Convert an ASCII PBM stream to binary PPM without opening a window:
+.PP
+.RS
+.nf
+sbcl \-\-script barnsley.lisp | shpnmv \-O fern.ppm
+.fi
+.RE
+.PP
+Run with interactive rectangle selection and keyboard feedback:
+.PP
+.RS
+.nf
+shpnmv \-d \-e rect,key <in_fifo >out_fifo
+.fi
+.RE
+.EX
+
+See also the shpnmv-examples folder.
+.EE
+.SH REPORTING BUGS
+.LP
+.EX
+   https://github.com/manfredguentner/shui-tools/issues
+.EE
+.SH COPYRIGHT
+.LP
+.EX
+   Copyright © 2026 Manfred Güntner.
+   This software is distributed under the BSD 2-Clause License;
+   see the LICENSE file.
+.EE
+.SH SEE ALSO
+.BR pbm (5)
+.BR pgm (5)
+.BR ppm (5)
+.BR pnm (5)
+.BR shedit (1)
+.BR shakey (1)
+.BR shbar (1)
+.BR shjt (1)
+.BR shmd (1)
+.BR shselect (1)
+.BR shread (1)
+.BR shavi (1)
