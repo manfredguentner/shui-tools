@@ -1327,8 +1327,10 @@ int main(int argc, char **argv) {
             esc_cmd = c1;
           } else {
           /* only ESC is an abort */
-            escaped = 1;
-            running = 0;
+/* disabled for now */
+/*            escaped = 1; */
+/*            running = 0; */
+/* so macht ESC alleine keinen abort */
           }
         }
       } else if (seq0 == '[') {
@@ -1587,6 +1589,38 @@ int main(int argc, char **argv) {
             break;
           /* end of alphabet */
           /* The internal keys are capital */
+/* vi alike top, bottom, line start and end */
+          case '0':
+            /* Cursor an den Anfang der aktuellen logischen Zeile */
+            while (byte_pos > 0 && buf->data[byte_pos - 1] != '\n') {
+              byte_pos--;
+            }
+            break;
+          case '$':
+            /* Cursor ans Ende der aktuellen logischen Zeile */
+            while (byte_pos < buf->length && buf->data[byte_pos] != '\n') {
+              byte_pos++;
+            }
+            break;
+          case '1': {
+            /* ESC 1 g -> Anfang der ersten Zeile */
+            unsigned char c2 = 0;
+            if (in_wait_byte(&in, &c2, 600) && c2 == 'G') {
+              byte_pos = 0;
+            }
+            break;
+          }
+          case 'G':
+            /* Anfang der letzten Zeile (für ganz ans Textende 
+               nur: byte_pos = buf->length;) */
+
+            byte_pos = buf->length;
+            while (byte_pos > 0 && buf->data[byte_pos - 1] != '\n') {
+              byte_pos--;
+            }
+            break;
+/* end of vi alike movement */
+
           case 'X':
           case 'Q':
             escaped = 1;
