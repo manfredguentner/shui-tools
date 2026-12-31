@@ -150,7 +150,7 @@ shjt str [-i file] [-r]
 ### `sh` — Explore Structure and Paths
 
 ```sh
-shjt sh [-i file] [-h] [path...]
+shjt sh [-i file] [-d] [path...]
 ```
 
 - **Default:** Outputs flattened JSON in a format similar to `gron`.
@@ -163,7 +163,7 @@ shjt sh [-i file] [-h] [path...]
 
   This is especially useful together with `grep`.
 
-- **`-h`:** Outputs paths in native `shjt` argument format:
+- **`-d`:** Outputs paths in native `shjt` argument format:
 
   ```text
   choices 0 message content = "Hello"
@@ -182,13 +182,7 @@ shjt sh [-i file] [-h] [path...]
 - **Help for `sh`:**
 
   ```sh
-  shjt sh --help
-  ```
-
-  or
-
-  ```sh
-  shjt sh -?
+  shjt sh -h
   ```
 
 ---

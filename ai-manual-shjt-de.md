@@ -101,11 +101,11 @@ shjt str [-i file] [-r]
 
 ### `sh` — Pfade & Struktur inspizieren
 ```sh
-shjt sh [-i file] [-h] [path...]
+shjt sh [-i file] [-d] [path...]
 ```
 - **Standard:** Gibt das JSON flach im `gron`-Format aus (z. B. `json.choices[0].message.content = "Hallo";`). Ideal in Kombination mit `grep`.
-- **`-h`:** Gibt die Pfade direkt in der Aufruf-Syntax von `shjt` aus (z. B. `choices 0 message content = "Hallo"` bzw. ` = []` für das Wurzel-Array). Keys mit Leerzeichen/Sonderzeichen werden automatisch POSIX-sicher `'...'`-gequotet.
-- **Hilfe für `sh`:** `shjt sh --help` oder `shjt sh -?`.
+- **`-d`:** Gibt die Pfade direkt in der Aufruf-Syntax von `shjt` aus (z. B. `choices 0 message content = "Hallo"` bzw. ` = []` für das Wurzel-Array). Keys mit Leerzeichen/Sonderzeichen werden automatisch POSIX-sicher `'...'`-gequotet.
+- **Hilfe für `sh`:** `shjt sh -h` `.
 
 ---
 
