@@ -3647,8 +3647,9 @@ static void repeat_last_change(int count_override) {
 }
 
 static void usage(const char *prog) {
-  printf("Usage: %s [-h] [-r height] [file]\n", prog);
+  printf("Usage: %s [-h] [-i] [-r height] [file]\n", prog);
   printf("  -h         Display this help message\n");
+  printf("  -i         Ignore expandtab\n");
   printf("  -r height  Number of visible rows \n");
 }
 
@@ -3659,12 +3660,16 @@ int main(int argc, char **argv) {
     int op;
     opterr = 0;
     char *end;
+    int ignore = 0;
 
-    while ((op = getopt(argc, argv, "hr:")) != -1) {
+    while ((op = getopt(argc, argv, "hir:")) != -1) {
       switch (op) {
         case 'h':
           usage(argv[0]);
           return 0;
+        case 'i':
+          ignore = 1;
+          break;
         case 'r':
           opt_viewport_height = (int)strtol(optarg, &end, 10);
           if (optarg == end || *end != '\0' || opt_viewport_height < 0) {
@@ -3691,7 +3696,9 @@ int main(int argc, char **argv) {
     }
 
     load_shavirc();
-
+    if (ignore) {
+        opt_expandtab = 0;
+    }
     if (tcgetattr(STDIN_FILENO, &orig_tio) == 0) {
         tio_saved = 1;
     }
