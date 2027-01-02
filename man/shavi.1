@@ -1,4 +1,4 @@
-.TH SHAVI 1 "2026-12-29" "shavi" "User Commands"
+.TH SHAVI 1 "2027-01-02" "shavi" "User Commands"
 .SH NAME
 shavi \- lightweight, vi\-like UTF\-8 terminal text editor
 .SH SYNOPSIS
@@ -13,8 +13,8 @@ shavi \- lightweight, vi\-like UTF\-8 terminal text editor
 is a modal terminal text editor in the style of
 .BR vi (1)
 with support for UTF\-8, grapheme clusters, wide characters (e.g., CJK and emojis),
-horizontal scrolling, undo/redo, marks, search, and Ex commands with line ranges
-and shell piping.
+horizontal scrolling, undo/redo, marks, POSIX regular expression search and
+substitution, and Ex commands with line ranges and shell piping.
 .PP
 On startup, the editor enters
 .B Command mode
@@ -49,19 +49,25 @@ Most commands in Command mode accept an optional leading repeat count
 .B h, j, k, l / Arrow keys
 Move the cursor left, down, up, or right.
 .TP
-.B 0 / $
-Jump to the beginning or end of the current line.
+.B 0 / ^ / $
+Jump to the beginning, first non\-whitespace character, or end of the current line.
 .TP
-.B w / b
-Move forward or backward by one word.
+.B w / e / b
+Move forward to the start of the next word, forward to the end of a word, or
+backward to the start of the previous word.
 .TP
-.BI t c
-Jump to the character immediately before the next occurrence of
-.I c
-on the current line.
+.BI f c " , F" c " , t" c " , T" c
+Jump to the next (\fBf\fR) or previous (\fBF\fR) occurrence of character
+.IR c ,
+or immediately before (\fBt\fR) / after (\fBT\fR) it on the current line.
+Supports \fIcount\fR, Space, and UTF\-8 characters.
 .TP
 .B %
 Jump to the matching bracket (\fB()\fR, \fB[]\fR, \fB{}\fR).
+.TP
+.B H / M / L
+Jump to the top, middle, or bottom visible line in the viewport
+(\fBH\fR and \fBL\fR accept an optional \fIcount\fR offset).
 .TP
 .B G
 Jump to the last line (or to line \fIcount\fR if given).
@@ -85,6 +91,12 @@ Leave Insert mode and return to Command mode.
 .B x
 Delete the character under the cursor.
 .TP
+.BI r c
+Replace the character (or \fIcount\fR characters) under the cursor with
+.IR c .
+Supports Space, UTF\-8 characters, undo, and \fB.\fR repeat. Does nothing if
+fewer than \fIcount\fR characters remain on the line.
+.TP
 .B dd / dw / d$ / D
 Delete the current line, next word, or to the end of the line.
 .TP
@@ -100,8 +112,9 @@ Indent or unindent line(s).
 .B ~
 Toggle character case (including Latin\-1 umlauts).
 .TP
-.B yy / p
-Yank (copy) line(s) or paste after the cursor / below the current line.
+.B yy / p / P
+Yank (copy) line(s), paste after the cursor / below the current line (\fBp\fR),
+or paste before the cursor / above the current line (\fBP\fR).
 .TP
 .B u / U
 Undo/redo the last change (\fBu\fR) or revert the current line (\fBU\fR).
@@ -111,7 +124,10 @@ Repeat the last change.
 .SS Search & Marks
 .TP
 .BI / pattern " , ?" pattern
-Search forward or backward for \fIpattern\fR (with wrap\-around).
+Search forward or backward for the POSIX regular expression \fIpattern\fR
+(with wrap\-around). Uses Extended Regular Expressions (ERE) by default, or
+Basic Regular Expressions (BRE) when \fBnoere\fR is set. Submitting an empty
+pattern repeats the previous search.
 .TP
 .B n / N
 Repeat the search in the same or opposite direction.
@@ -148,10 +164,31 @@ Pipe the buffer or range to the shell command \fIcmd\fR.
 Execute an external shell command or filter a line range through \fIcmd\fR.
 .TP
 .BI :s /old/new/ [g]
-Substitute text (optionally globally per line with \fBg\fR).
+Substitute matches of the POSIX regular expression \fIold\fR with \fInew\fR
+(optionally globally per line with \fBg\fR). Any non\-whitespace character may
+be used as the delimiter. In \fInew\fR, \fB&\fR expands to the full match,
+\fB\e0\fR\-\fB\e9\fR expand to capture groups, and \fB\et\fR inserts a tab.
+An empty \fIold\fR reuses the last search pattern. Shares the \fBere\fR/\fBnoere\fR
+setting and updates the last search pattern.
+.TP
+.B :g/\fIpattern\fR/\fIcmd\fR , :g!/\fIpattern\fR/\fIcmd\fR , :v/\fIpattern\fR/\fIcmd\fR
+Run \fIcmd\fR on lines matching (\fB:g\fR) or not matching (\fB:g!\fR, \fB:v\fR)
+the POSIX regular expression \fIpattern\fR. Defaults to the entire buffer when
+no range is given. Supported commands are \fBd\fR (delete), \fBy\fR (yank), and
+\fBs/old/new/[g]\fR (where an empty \fIold\fR reuses \fIpattern\fR).
 .TP
 .B :d / :y / :j
 Delete, yank, or join the specified line range.
+.TP
+.B :set / :set all
+Display all current settings in the status line.
+.TP
+.B :set ere / :set noere
+Use POSIX Extended (\fBERE\fR, default) or Basic (\fBBRE\fR) regular expressions
+for \fB/\fR, \fB?\fR, \fB:s\fR, and \fB:g\fR/\fB:v\fR.
+.TP
+.B :set expandtab / :set noexpandtab
+Enable or disable expanding tabs to spaces in Insert mode and when indenting.
 .TP
 .B :set list / :set nolist
 Show or hide invisible characters (\fB^I\fR for tab, \fB$\fR for end of line).
@@ -166,8 +203,11 @@ Local configuration file in the working directory (overrides global settings).
 Supported options in \fI.shavirc\fR (comments start with \fB#\fR or \fB"\fR):
 .RS
 .TP
-.B set expandtab
-Expand tabs to spaces in Insert mode and when indenting.
+.B set ere / set noere
+Use POSIX Extended (default: \fBere\fR) or Basic regular expressions.
+.TP
+.B set expandtab / set noexpandtab
+Expand tabs to spaces in Insert mode and when indenting (default: \fBnoexpandtab\fR).
 .TP
 .BI set\ tabstop= N
 Set the display width of a tab character (default: 8).
@@ -196,3 +236,4 @@ Set the indentation width for \fB>>\fR/\fB<<\fR (default: \fItabstop\fR).
 .BR shread (1)
 .BR shedit (1)
 .BR shpnmv (1)
+
