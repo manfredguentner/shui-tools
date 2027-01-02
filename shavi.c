@@ -20,6 +20,7 @@
 #include <unistd.h>
 #include <getopt.h>
 #include <ctype.h>
+#include <regex.h>
 
 /* Viewport height:
    -1 = dynamic (as before)
@@ -79,7 +80,9 @@ typedef enum {
     CHG_INSERT,
     CHG_INDENT,
     CHG_UNINDENT,
-    CHG_TOGGLE_CASE
+    CHG_TOGGLE_CASE,
+    CHG_PASTE_BEFORE,
+    CHG_REPLACE
 } ChangeKind;
 
 typedef struct {
@@ -95,7 +98,10 @@ typedef struct {
     size_t byte; /* Byte offset within the line */
 } Mark;
 
+static int opt_ere = 1; /* Default: REG_EXTENDED (wie bisher) */
 static volatile sig_atomic_t winch_pending = 0;
+
+//static char last_subst_pat[128] = {0};
 
 /* Options (.shavirc & :set) */
 static int opt_expandtab  = 0;
@@ -798,13 +804,43 @@ static int parse_set_int(const char *val_str, int min_val, int *out) {
 
 static int apply_set_option(const char *arg, int from_rc) {
     const char *p = skip_spaces(arg);
-    if (*p == '\0') return 0;
-
-    if (from_rc) {
-        if (strcmp(p, "expandtab") == 0) {
-            opt_expandtab = 1;
+   /* if (*p == '\0') return 0; */
+    if (*p == '\0' || strcmp(p, "all") == 0) {
+        if (!from_rc) {
+            snprintf(status_msg, sizeof(status_msg),
+                     "%s %s tabstop=%d shiftwidth=%d %s",
+                     opt_ere ? "ere" : "noere",
+                     opt_expandtab ? "expandtab" : "noexpandtab",
+                     opt_tabstop,
+                     opt_shiftwidth,
+                     opt_list ? "list" : "nolist");
             return 1;
         }
+        return 0;
+    }
+
+    if (strcmp(p, "ere") == 0) {
+        opt_ere = 1;
+        if (!from_rc) snprintf(status_msg, sizeof(status_msg), "ere");
+        return 1;
+    }
+    if (strcmp(p, "noere") == 0) {
+        opt_ere = 0;
+        if (!from_rc) snprintf(status_msg, sizeof(status_msg), "noere");
+        return 1;
+    }
+    if (strcmp(p, "expandtab") == 0) {
+        opt_expandtab = 1;
+        if (!from_rc) snprintf(status_msg, sizeof(status_msg), "expandtab");
+        return 1;
+    }
+    if (strcmp(p, "noexpandtab") == 0) {
+        opt_expandtab = 0;
+        if (!from_rc) snprintf(status_msg, sizeof(status_msg), "noexpandtab");
+        return 1;
+    }
+
+    if (from_rc) {
         if (strncmp(p, "tabstop=", 8) == 0) {
             int v = 0;
             if (parse_set_int(p + 8, 1, &v)) {
@@ -1569,33 +1605,69 @@ static const char *skip_spaces(const char *s) {
 
 /* ---------------- Search (/, ?, n, N) ---------------- */
 
-static int find_substr_fwd(const char *hay, size_t hay_len,
-                           size_t start_pos, const char *needle,
-                           size_t needle_len, size_t *out_pos) {
-    if (needle_len == 0 || start_pos + needle_len > hay_len) return 0;
-    for (size_t i = start_pos; i + needle_len <= hay_len; i++) {
-        if (memcmp(hay + i, needle, needle_len) == 0) {
-            *out_pos = i;
-            return 1;
-        }
+#define SHAVI_REGEX_FLAGS (opt_ere ? REG_EXTENDED : 0)
+
+static int find_regex_fwd(const Str *line, size_t min_pos,
+                          const regex_t *re, size_t *out_pos) {
+    const char *src = line->data ? line->data : "";
+    size_t len = line->len;
+    if (min_pos > len) return 0;
+
+    regmatch_t pm;
+    int eflags = (min_pos > 0) ? REG_NOTBOL : 0;
+    if (regexec(re, src + min_pos, 1, &pm, eflags) != 0) {
+        return 0;
     }
-    return 0;
+    *out_pos = min_pos + (size_t)pm.rm_so;
+    return 1;
 }
 
-static int find_substr_bwd(const char *hay, size_t hay_len,
-                           size_t max_pos, const char *needle,
-                           size_t needle_len, size_t *out_pos) {
-    if (needle_len == 0 || needle_len > hay_len) return 0;
-    size_t limit = hay_len - needle_len;
-    if (max_pos < limit) limit = max_pos;
-    for (size_t i = limit + 1; i > 0; i--) {
-        size_t pos = i - 1;
-        if (memcmp(hay + pos, needle, needle_len) == 0) {
-            *out_pos = pos;
-            return 1;
+static int find_regex_bwd(const Str *line, int has_max, size_t max_pos,
+                          const regex_t *re, size_t *out_pos) {
+    const char *src = line->data ? line->data : "";
+    size_t len = line->len;
+    size_t pos = 0;
+    int found = 0;
+    int prev_nonempty = 0;
+
+    while (pos <= len) {
+        regmatch_t pm;
+        int eflags = (pos > 0) ? REG_NOTBOL : 0;
+        if (regexec(re, src + pos, 1, &pm, eflags) != 0) {
+            break;
+        }
+
+        size_t m_start = pos + (size_t)pm.rm_so;
+        size_t m_end   = pos + (size_t)pm.rm_eo;
+
+        if (has_max && m_start > max_pos) {
+            break;
+        }
+
+        if (prev_nonempty && pm.rm_so == 0 && pm.rm_eo == 0) {
+            if (pos >= len) break;
+            size_t glen = utf8_next_grapheme(src, len, pos, NULL);
+            if (glen == 0) glen = 1;
+            pos += glen;
+            prev_nonempty = 0;
+            continue;
+        }
+
+        *out_pos = m_start;
+        found = 1;
+
+        if (m_end > m_start) {
+            pos = m_end;
+            prev_nonempty = 1;
+        } else {
+            prev_nonempty = 0;
+            if (pos >= len) break;
+            size_t glen = utf8_next_grapheme(src, len, pos, NULL);
+            if (glen == 0) glen = 1;
+            pos += glen;
         }
     }
-    return 0;
+    return found;
 }
 
 static void jump_to_line_byte(int target_line_1based, size_t byte_pos) {
@@ -1834,29 +1906,92 @@ static int parse_line_addr(const char **pp, int cur_line, int total,
     return 0;
 }
 
-static int replace_in_str(Str *line, const char *old_s, size_t old_len,
+static void append_replacement(Str *out, const char *base,
+                               const regmatch_t pmatch[10],
+                               const char *rep, size_t rep_len) {
+    for (size_t i = 0; i < rep_len; i++) {
+        if (rep[i] == '&') {
+            regoff_t so = pmatch[0].rm_so;
+            regoff_t eo = pmatch[0].rm_eo;
+            if (so >= 0 && eo >= so) {
+                str_append_mem(out, base + so, (size_t)(eo - so));
+            }
+        } else if (rep[i] == '\\' && i + 1 < rep_len) {
+            char next = rep[++i];
+            if (next >= '0' && next <= '9') {
+                int idx = next - '0';
+                regoff_t so = pmatch[idx].rm_so;
+                regoff_t eo = pmatch[idx].rm_eo;
+                if (so >= 0 && eo >= so) {
+                    str_append_mem(out, base + so, (size_t)(eo - so));
+                }
+            } else if (next == 't') {
+                str_append_char(out, '\t');
+            } else {
+                str_append_char(out, next);
+            }
+        } else {
+            str_append_char(out, rep[i]);
+        }
+    }
+}
+
+static int replace_in_str(Str *line, const regex_t *re,
                           const char *new_s, size_t new_len, int global) {
-    if (old_len == 0 || line->len < old_len) return 0;
+    /* Leere Strs können data == NULL haben -> für regexec() absichern */
+    const char *src = line->data ? line->data : "";
+    size_t len = line->len;
 
     Str out;
     str_init(&out);
     size_t pos = 0;
     int count = 0;
+    int prev_nonempty = 0;
 
-    while (pos < line->len) {
-        size_t match = 0;
-        if (find_substr_fwd(line->data, line->len, pos, old_s, old_len, &match)) {
-            if (match > pos) {
-                str_append_mem(&out, line->data + pos, match - pos);
-            }
-            if (new_len > 0) {
-                str_append_mem(&out, new_s, new_len);
-            }
-            pos = match + old_len;
-            count++;
-            if (!global) break;
-        } else {
+    while (pos <= len) {
+        regmatch_t pmatch[10];
+        for (int k = 0; k < 10; k++) {
+            pmatch[k].rm_so = -1;
+            pmatch[k].rm_eo = -1;
+        }
+
+        int eflags = (pos > 0) ? REG_NOTBOL : 0;
+        if (regexec(re, src + pos, 10, pmatch, eflags) != 0) {
             break;
+        }
+
+        size_t m_start = (size_t)pmatch[0].rm_so;
+        size_t m_end   = (size_t)pmatch[0].rm_eo;
+
+        /* Wie GNU sed: keinen leeren Match direkt nach nicht-leerem Match */
+        if (prev_nonempty && m_start == 0 && m_end == 0) {
+            if (pos >= len) break;
+            size_t glen = utf8_next_grapheme(src, len, pos, NULL);
+            if (glen == 0) glen = 1;
+            str_append_mem(&out, src + pos, glen);
+            pos += glen;
+            prev_nonempty = 0;
+            continue;
+        }
+
+        if (m_start > 0) {
+            str_append_mem(&out, src + pos, m_start);
+        }
+        append_replacement(&out, src + pos, pmatch, new_s, new_len);
+        pos += m_end;
+        count++;
+
+        if (!global) break;
+
+        if (m_end > m_start) {
+            prev_nonempty = 1;
+        } else {
+            prev_nonempty = 0;
+            if (pos >= len) break;
+            size_t glen = utf8_next_grapheme(src, len, pos, NULL);
+            if (glen == 0) glen = 1;
+            str_append_mem(&out, src + pos, glen);
+            pos += glen;
         }
     }
 
@@ -1865,8 +2000,8 @@ static int replace_in_str(Str *line, const char *old_s, size_t old_len,
         return 0;
     }
 
-    if (pos < line->len) {
-        str_append_mem(&out, line->data + pos, line->len - pos);
+    if (pos < len) {
+        str_append_mem(&out, src + pos, len - pos);
     }
     str_free(line);
     *line = out;
@@ -1877,8 +2012,14 @@ static int parse_subst_part(const char **pp, char delim, Str *out) {
     const char *p = *pp;
     str_clear(out);
     while (*p != '\0' && *p != delim) {
-        if (*p == '\\' && (p[1] == delim || p[1] == '\\')) {
-            str_append_char(out, p[1]);
+        if (*p == '\\' && p[1] != '\0') {
+            if (p[1] == delim) {
+                str_append_char(out, delim);
+            } else {
+                /* Backslash für regcomp() bzw. Replacement erhalten */
+                str_append_char(out, '\\');
+                str_append_char(out, p[1]);
+            }
             p += 2;
         } else {
             str_append_char(out, *p++);
@@ -1905,7 +2046,7 @@ static int do_substitute(int start_line, int end_line, const char *p) {
     str_init(&pat);
     str_init(&rep);
 
-    if (!parse_subst_part(&q, delim, &pat) || 
+    if (!parse_subst_part(&q, delim, &pat) ||
         !parse_subst_part(&q, delim, &rep)) {
         str_free(&pat);
         str_free(&rep);
@@ -1926,6 +2067,9 @@ static int do_substitute(int start_line, int end_line, const char *p) {
     }
 
     if (pat.len == 0) {
+    //    if (last_subst_pat[0] != '\0') {
+    //        str_append_cstr(&pat, last_subst_pat); 
+    //    } else if (search_pattern[0] != '\0') { 
         if (search_pattern[0] != '\0') {
             str_append_cstr(&pat, search_pattern);
         } else {
@@ -1934,7 +2078,26 @@ static int do_substitute(int start_line, int end_line, const char *p) {
             snprintf(status_msg, sizeof(status_msg), "No search pattern");
             return 0;
         }
-    } else if (pat.len < sizeof(search_pattern)) {
+    }
+
+    regex_t re;
+    /* REG_EXTENDED (ERE); für klassisches vi-BRE einfach 0 übergeben */
+    /* int rc = regcomp(&re, pat.data, REG_EXTENDED); */
+    int rc = regcomp(&re, pat.data, SHAVI_REGEX_FLAGS);
+    if (rc != 0) {
+        char errbuf[96];
+        regerror(rc, &re, errbuf, sizeof(errbuf));
+        str_free(&pat);
+        str_free(&rep);
+        snprintf(status_msg, sizeof(status_msg), "Regex error: %s", errbuf);
+        return 0;
+    }
+
+//    if (pat.len < sizeof(last_subst_pat)) {
+//        memcpy(last_subst_pat, pat.data, pat.len);
+//        last_subst_pat[pat.len] = '\0';
+//    }
+    if (pat.len < sizeof(search_pattern)) {
         memcpy(search_pattern, pat.data, pat.len);
         search_pattern[pat.len] = '\0';
         search_dir = 1;
@@ -1950,12 +2113,11 @@ static int do_substitute(int start_line, int end_line, const char *p) {
     for (int ln = start_line; ln <= end_line; ln++) {
         int c = 0;
         if (ln < cur_line) {
-            c = replace_in_str(&before.items[ln - 1], pat.data, pat.len,
+            c = replace_in_str(&before.items[ln - 1], &re,
                                rep.data, rep.len, global);
         } else if (ln == cur_line) {
             Str cur = str_from_parts(&left, &right);
-            c = replace_in_str(&cur, pat.data, pat.len, 
-                                     rep.data, rep.len, global);
+            c = replace_in_str(&cur, &re, rep.data, rep.len, global);
             if (c > 0) {
                 str_clear(&left);
                 str_free(&right);
@@ -1965,7 +2127,7 @@ static int do_substitute(int start_line, int end_line, const char *p) {
                 str_free(&cur);
             }
         } else {
-            c = replace_in_str(&after.items[ln - cur_line - 1], pat.data, pat.len,
+            c = replace_in_str(&after.items[ln - cur_line - 1], &re,
                                rep.data, rep.len, global);
         }
         if (c > 0) {
@@ -1974,6 +2136,7 @@ static int do_substitute(int start_line, int end_line, const char *p) {
         }
     }
 
+    regfree(&re);
     str_free(&pat);
     str_free(&rep);
 
@@ -1989,6 +2152,274 @@ static int do_substitute(int start_line, int end_line, const char *p) {
              total_repl, changed_lines);
     redraw_viewport();
     return 1;
+}
+
+static int do_global(int start_line, int end_line, const char *p) {
+    int invert = 0;
+    if (*p == 'v') {
+        invert = 1;
+        p++;
+    } else if (*p == 'g') {
+        p++;
+        if (*p == '!') {
+            invert = 1;
+            p++;
+        }
+    } else {
+        return 0;
+    }
+
+    char delim = *p;
+    if (delim == '\0' || delim == ' ' || delim == '\t' ||
+        isalnum((unsigned char)delim)) {
+        snprintf(status_msg, sizeof(status_msg), "Invalid :g command");
+        return 0;
+    }
+
+    const char *q = p + 1;
+    Str pat;
+    str_init(&pat);
+    if (!parse_subst_part(&q, delim, &pat)) {
+        str_free(&pat);
+        snprintf(status_msg, sizeof(status_msg), "Invalid :g command");
+        return 0;
+    }
+
+    if (pat.len == 0) {
+        if (search_pattern[0] != '\0') {
+            str_append_cstr(&pat, search_pattern);
+        } else {
+            str_free(&pat);
+            snprintf(status_msg, sizeof(status_msg), "No search pattern");
+            return 0;
+        }
+    }
+
+    const char *subcmd = skip_spaces(q);
+    if (*subcmd == '\0') {
+        str_free(&pat);
+        snprintf(status_msg, sizeof(status_msg), "Missing command for :g");
+        return 0;
+    }
+
+    regex_t re;
+    int rc = regcomp(&re, pat.data, SHAVI_REGEX_FLAGS);
+    if (rc != 0) {
+        char errbuf[96];
+        regerror(rc, &re, errbuf, sizeof(errbuf));
+        str_free(&pat);
+        snprintf(status_msg, sizeof(status_msg), "Regex error: %s", errbuf);
+        return 0;
+    }
+
+    if (!invert && pat.len < sizeof(search_pattern)) {
+        memcpy(search_pattern, pat.data, pat.len);
+        search_pattern[pat.len] = '\0';
+        search_dir = 1;
+    }
+
+    int total = total_lines();
+
+    /* :g/pat/d */
+    if (*subcmd == 'd' && *skip_spaces(subcmd + 1) == '\0') {
+        StrList keep = {0};
+        int deleted = 0;
+
+        for (int ln = 1; ln <= total; ln++) {
+            Str s = line_clone_at(ln);
+            if (ln >= start_line && ln <= end_line) {
+                const char *src = s.data ? s.data : "";
+                int matched = (regexec(&re, src, 0, NULL, 0) == 0);
+                if (invert) matched = !matched;
+                if (matched) {
+                    str_free(&s);
+                    deleted++;
+                    continue;
+                }
+            }
+            list_push_back(&keep, s);
+        }
+
+        regfree(&re);
+        str_free(&pat);
+
+        if (deleted == 0) {
+            list_free(&keep);
+            snprintf(status_msg, sizeof(status_msg), "Pattern not found");
+            return 0;
+        }
+
+        undo_save(&undo_state);
+        line_undo_reset();
+        rebuild_buffer_replace_range(1, total, &keep);
+        list_free(&keep);
+        dirty = 1;
+        snprintf(status_msg, sizeof(status_msg), "%d line(s) deleted", deleted);
+        redraw_viewport();
+        return 1;
+    }
+
+    /* :g/pat/y */
+    if (*subcmd == 'y' && *skip_spaces(subcmd + 1) == '\0') {
+        StrList yanked = {0};
+
+        for (int ln = start_line; ln <= end_line; ln++) {
+            Str s = line_clone_at(ln);
+            const char *src = s.data ? s.data : "";
+            int matched = (regexec(&re, src, 0, NULL, 0) == 0);
+            if (invert) matched = !matched;
+            if (matched) {
+                list_push_back(&yanked, s);
+            } else {
+                str_free(&s);
+            }
+        }
+
+        regfree(&re);
+        str_free(&pat);
+
+        if (yanked.len == 0) {
+            snprintf(status_msg, sizeof(status_msg), "Pattern not found");
+            return 0;
+        }
+
+        yank_clear();
+        yank_linewise = 1;
+        yank_lines = yanked;
+        snprintf(status_msg, sizeof(status_msg), "%zu line(s) yanked",
+                 yank_lines.len);
+        return 0; /* Statuszeile aktualisieren lassen */
+    }
+
+    /* :g/pat/s/alt/neu/[g] */
+    if (*subcmd == 's') {
+        char sdelim = subcmd[1];
+        if (sdelim == '\0' || sdelim == ' ' || sdelim == '\t') {
+            regfree(&re);
+            str_free(&pat);
+            snprintf(status_msg, sizeof(status_msg), "Invalid :s command");
+            return 0;
+        }
+
+        const char *sq = subcmd + 2;
+        Str spat, srep;
+        str_init(&spat);
+        str_init(&srep);
+
+        if (!parse_subst_part(&sq, sdelim, &spat) ||
+            !parse_subst_part(&sq, sdelim, &srep)) {
+            str_free(&spat);
+            str_free(&srep);
+            regfree(&re);
+            str_free(&pat);
+            snprintf(status_msg, sizeof(status_msg), "Invalid :s command");
+            return 0;
+        }
+
+        int global = 0;
+        while (*sq == 'g') {
+            global = 1;
+            sq++;
+        }
+        if (*skip_spaces(sq) != '\0') {
+            str_free(&spat);
+            str_free(&srep);
+            regfree(&re);
+            str_free(&pat);
+            snprintf(status_msg, sizeof(status_msg), "Unknown flag for :s");
+            return 0;
+        }
+
+        if (spat.len == 0) {
+            str_append_mem(&spat, pat.data, pat.len);
+        }
+
+        regex_t sre;
+        rc = regcomp(&sre, spat.data, SHAVI_REGEX_FLAGS);
+        if (rc != 0) {
+            char errbuf[96];
+            regerror(rc, &sre, errbuf, sizeof(errbuf));
+            str_free(&spat);
+            str_free(&srep);
+            regfree(&re);
+            str_free(&pat);
+            snprintf(status_msg, sizeof(status_msg), "Regex error: %s", errbuf);
+            return 0;
+        }
+
+        undo_save(&undo_state);
+        line_undo_reset();
+
+        int cur_line = (int)before.len + 1;
+        int total_repl = 0;
+        int changed_lines = 0;
+
+        for (int ln = start_line; ln <= end_line; ln++) {
+            int c = 0;
+            if (ln < cur_line) {
+                Str *s = &before.items[ln - 1];
+                const char *src = s->data ? s->data : "";
+                int matched = (regexec(&re, src, 0, NULL, 0) == 0);
+                if (invert) matched = !matched;
+                if (matched) {
+                    c = replace_in_str(s, &sre, srep.data, srep.len, global);
+                }
+            } else if (ln == cur_line) {
+                Str cur = str_from_parts(&left, &right);
+                const char *src = cur.data ? cur.data : "";
+                int matched = (regexec(&re, src, 0, NULL, 0) == 0);
+                if (invert) matched = !matched;
+                if (matched) {
+                    c = replace_in_str(&cur, &sre, srep.data, srep.len, global);
+                }
+                if (c > 0) {
+                    str_clear(&left);
+                    str_free(&right);
+                    right = cur;
+                    col = 1;
+                } else {
+                    str_free(&cur);
+                }
+            } else {
+                Str *s = &after.items[ln - cur_line - 1];
+                const char *src = s->data ? s->data : "";
+                int matched = (regexec(&re, src, 0, NULL, 0) == 0);
+                if (invert) matched = !matched;
+                if (matched) {
+                    c = replace_in_str(s, &sre, srep.data, srep.len, global);
+                }
+            }
+            if (c > 0) {
+                total_repl += c;
+                changed_lines++;
+            }
+        }
+
+        regfree(&sre);
+        str_free(&spat);
+        str_free(&srep);
+        regfree(&re);
+        str_free(&pat);
+
+        if (total_repl == 0) {
+            undo_clear(&undo_state);
+            snprintf(status_msg, sizeof(status_msg), "Pattern not found");
+            return 0;
+        }
+
+        dirty = 1;
+        clamp_command_cursor();
+        snprintf(status_msg, sizeof(status_msg),
+                 "%d substitution(s) on %d line(s)", total_repl, changed_lines);
+        redraw_viewport();
+        return 1;
+    }
+
+    regfree(&re);
+    str_free(&pat);
+    snprintf(status_msg, sizeof(status_msg), "Unsupported :g command: %s",
+             subcmd);
+    return 0;
 }
 
 static void yank_range(int start_line, int end_line) {
@@ -2059,15 +2490,24 @@ static int find_next_match(int dir) {
         return 0;
     }
 
-    size_t pat_len = strlen(search_pattern);
+    regex_t re;
+    int rc = regcomp(&re, search_pattern, SHAVI_REGEX_FLAGS);
+    if (rc != 0) {
+        char errbuf[96];
+        regerror(rc, &re, errbuf, sizeof(errbuf));
+        snprintf(status_msg, sizeof(status_msg), "Regex error: %s", errbuf);
+        return 0;
+    }
+
     int cur_line = (int)before.len + 1;
     int found = 0;
     int wrapped = 0;
     int target_line = cur_line;
     size_t target_byte = 0;
+    Str full = str_from_parts(&left, &right);
 
     if (dir > 0) {
-        /* 1. Current line starting at the next grapheme after the cursor */
+        /* 1. Aktuelle Zeile ab dem nächsten Graphem hinter dem Cursor */
         size_t start_r = 0;
         if (right.len > 0) {
             size_t glen = utf8_next_grapheme(right.data, right.len, 0, NULL);
@@ -2075,18 +2515,16 @@ static int find_next_match(int dir) {
         }
         size_t rel = 0;
         if (right.len > start_r &&
-            find_substr_fwd(right.data, right.len, start_r, 
-                            search_pattern, pat_len, &rel)) {
+            find_regex_fwd(&full, left.len + start_r, &re, &rel)) {
             found = 1;
             target_line = cur_line;
-            target_byte = left.len + rel;
+            target_byte = rel;
         }
 
-        /* 2. Lines below (`after`) */
+        /* 2. Zeilen darunter (`after`) – inkl. Leerzeilen für ^$ */
         if (!found) {
             for (size_t i = 0; i < after.len; i++) {
-                if (find_substr_fwd(after.items[i].data, after.items[i].len, 0,
-                                    search_pattern, pat_len, &rel)) {
+                if (find_regex_fwd(&after.items[i], 0, &re, &rel)) {
                     found = 1;
                     target_line = cur_line + 1 + (int)i;
                     target_byte = rel;
@@ -2095,11 +2533,10 @@ static int find_next_match(int dir) {
             }
         }
 
-        /* 3. Wrap-around: lines above (`before`) */
+        /* 3. Wrap-around: Zeilen darüber (`before`) */
         if (!found) {
             for (size_t i = 0; i < before.len; i++) {
-                if (find_substr_fwd(before.items[i].data, before.items[i].len, 0,
-                                    search_pattern, pat_len, &rel)) {
+                if (find_regex_fwd(&before.items[i], 0, &re, &rel)) {
                     found = 1;
                     wrapped = 1;
                     target_line = (int)i + 1;
@@ -2109,41 +2546,31 @@ static int find_next_match(int dir) {
             }
         }
 
-        /* 4. Wrap-around: current line up to and including cursor position */
-        if (!found) {
-            Str full = str_from_parts(&left, &right);
-            if (find_substr_fwd(full.data, full.len, 0, 
-                                search_pattern, pat_len, &rel) && 
-                                rel <= left.len) {
-                found = 1;
-                wrapped = 1;
-                target_line = cur_line;
-                target_byte = rel;
-            }
-            str_free(&full);
+        /* 4. Wrap-around: aktuelle Zeile bis inkl. Cursor */
+        if (!found && find_regex_fwd(&full, 0, &re, &rel) && rel <= left.len) {
+            found = 1;
+            wrapped = 1;
+            target_line = cur_line;
+            target_byte = rel;
         }
     } else {
-        /* 1. Current line backward before the cursor */
         size_t rel = 0;
+
+        /* 1. Aktuelle Zeile rückwärts vor dem Cursor */
         if (left.len > 0) {
             size_t prev = utf8_prev_grapheme(left.data, 0, left.len);
-            if (find_substr_bwd(left.data, left.len, prev, 
-                                search_pattern, pat_len, &rel)) {
+            if (find_regex_bwd(&full, 1, prev, &re, &rel)) {
                 found = 1;
                 target_line = cur_line;
                 target_byte = rel;
             }
         }
 
-        /* 2. Lines above (`before`) backward */
+        /* 2. Zeilen darüber (`before`) rückwärts */
         if (!found) {
             for (size_t i = before.len; i > 0; i--) {
                 size_t idx = i - 1;
-                if (before.items[idx].len > 0 &&
-                    find_substr_bwd(before.items[idx].data, 
-                                    before.items[idx].len,
-                                    before.items[idx].len, 
-                                    search_pattern, pat_len, &rel)) {
+                if (find_regex_bwd(&before.items[idx], 0, 0, &re, &rel)) {
                     found = 1;
                     target_line = (int)idx + 1;
                     target_byte = rel;
@@ -2152,15 +2579,11 @@ static int find_next_match(int dir) {
             }
         }
 
-        /* 3. Wrap-around: lines below (`after`) backward */
+        /* 3. Wrap-around: Zeilen darunter (`after`) rückwärts */
         if (!found) {
             for (size_t i = after.len; i > 0; i--) {
                 size_t idx = i - 1;
-                if (after.items[idx].len > 0 &&
-                    find_substr_bwd(after.items[idx].data, 
-                                    after.items[idx].len,
-                                    after.items[idx].len, 
-                                    search_pattern, pat_len, &rel)) {
+                if (find_regex_bwd(&after.items[idx], 0, 0, &re, &rel)) {
                     found = 1;
                     wrapped = 1;
                     target_line = cur_line + 1 + (int)idx;
@@ -2170,23 +2593,21 @@ static int find_next_match(int dir) {
             }
         }
 
-        /* 4. Wrap-around: current line from cursor position backward */
-        if (!found && right.len > 0) {
-            if (find_substr_bwd(right.data, right.len, right.len,
-                                search_pattern, pat_len, &rel)) {
-                found = 1;
-                wrapped = 1;
-                target_line = cur_line;
-                target_byte = left.len + rel;
-            }
+        /* 4. Wrap-around: aktuelle Zeile ab inkl. Cursor */
+        if (!found && find_regex_bwd(&full, 0, 0, &re, &rel) && rel >= left.len) {
+            found = 1;
+            wrapped = 1;
+            target_line = cur_line;
+            target_byte = rel;
         }
     }
 
+    str_free(&full);
+    regfree(&re);
+
     if (!found) {
-        snprintf(status_msg, sizeof(status_msg), 
+        snprintf(status_msg, sizeof(status_msg),
                  "Pattern not found: %.104s", search_pattern);
-/* snprintf(status_msg, sizeof(status_msg), "Pattern not found: %.*s",
-         (int)(sizeof(status_msg) - 20), search_pattern); */
         return 0;
     }
 
@@ -2196,6 +2617,7 @@ static int find_next_match(int dir) {
     }
 
     jump_to_line_byte(target_line, target_byte);
+    clamp_command_cursor();
     redraw_viewport();
     return 1;
 }
@@ -2399,6 +2821,7 @@ static void redraw_from_here(void) {
         str_append_cstr(&out, SEQ_CLREOS);
     }
 
+    last_status_row = 0;
     append_status_line(&out);
     str_append_fmt_pos(&out, row, screen_col());
     str_append_cstr(&out, SEQ_CURON);
@@ -2433,10 +2856,11 @@ static void ensure_viewport_room(void) {
     }
 
     base_row -= shift;
-    if (last_status_row > 0) {
-        last_status_row -= shift;
-        if (last_status_row < 1) last_status_row = 0;
-    }
+    last_status_row = 0;
+//    if (last_status_row > 0) {
+//        last_status_row -= shift;
+//        if (last_status_row < 1) last_status_row = 0;
+//    }
 }
 
 static void redraw_viewport(void) {
@@ -2485,6 +2909,7 @@ static void redraw_viewport(void) {
     }
 
     update_row();
+    last_status_row = 0; /* Zeilen wurden bereits neu gezeichnet / aber per SEQ_CLREOS gelöscht */
     append_status_line(&out);
     str_append_fmt_pos(&out, row, screen_col());
     str_append_cstr(&out, SEQ_CURON);
@@ -2493,6 +2918,42 @@ static void redraw_viewport(void) {
 }
 
 /* ---------------- Edit actions (x, dd, p) ---------------- */
+
+static int replace_char_under_cursor(int count, const char *rep,
+                                     size_t rep_len) {
+    if (count < 1 || rep_len == 0 || right.len == 0) return 0;
+
+    size_t del_bytes = 0;
+    int avail = 0;
+    while (avail < count && del_bytes < right.len) {
+        size_t glen = utf8_next_grapheme(right.data, right.len, del_bytes, NULL);
+        if (glen == 0) break;
+        del_bytes += glen;
+        avail++;
+    }
+    if (avail < count || del_bytes == 0) return 0;
+
+    undo_save(&undo_state);
+    line_undo_capture();
+
+    right.len -= del_bytes;
+    if (right.len > 0) {
+        memmove(right.data, right.data + del_bytes, right.len);
+    }
+    right.data[right.len] = '\0';
+
+    /* (count - 1) Kopien nach left, letzte Kopie bleibt unter dem Cursor */
+    for (int i = 0; i < count - 1; i++) {
+        str_append_mem(&left, rep, rep_len);
+    }
+    str_prepend_mem(&right, rep, rep_len);
+
+    dirty = 1;
+    update_col();
+    clamp_command_cursor();
+    redraw_current_line();
+    return 1;
+}
 
 static void delete_char_under_cursor(int count) {
     if (count < 1 || right.len == 0) return;
@@ -2850,7 +3311,7 @@ static void toggle_case(int count) {
     str_free(&toggled);
 }
 
-static void paste_after(int count) {
+static void paste_at(int count, int before_cursor) {
     if (count < 1) count = 1;
 
     if (yank_linewise) {
@@ -2860,7 +3321,11 @@ static void paste_after(int count) {
         line_undo_reset();
 
         Str cur = str_from_parts(&left, &right);
-        list_push_back(&before, cur);
+        if (before_cursor) {
+            list_push_front(&after, cur);
+        } else {
+            list_push_back(&before, cur);
+        }
 
         for (int r = count - 1; r >= 0; r--) {
             for (size_t i = yank_lines.len; i > 0; i--) {
@@ -2891,7 +3356,7 @@ static void paste_after(int count) {
         undo_save(&undo_state);
         line_undo_capture();
 
-        if (right.len > 0) {
+        if (!before_cursor && right.len > 0) {
             size_t glen = utf8_next_grapheme(right.data, right.len, 0, NULL);
             if (glen > 0) {
                 str_append_mem(&left, right.data, glen);
@@ -2913,7 +3378,6 @@ static void paste_after(int count) {
         redraw_current_line();
     }
 }
-
 /* ---------------- Navigation (vi motions) ---------------- */
 
 static void clamp_command_cursor(void) {
@@ -3147,6 +3611,45 @@ static void move_line_end(void) {
     }
 }
 
+static void move_first_nonblank(void) {
+    if (left.len > 0) {
+        retreat_left_bytes(left.len);
+    }
+    size_t p = 0;
+    while (p < right.len && (right.data[p] == ' ' || right.data[p] == '\t')) {
+        p++;
+    }
+    if (p > 0) {
+        advance_right_bytes(p);
+    }
+    clamp_command_cursor();
+    sync_cursor();
+}
+
+static void goto_screen_pos(char which, int count, int has_count) {
+    int total = total_lines();
+    int vis_rows = max_text_row() - base_row + 1;
+    if (vis_rows < 1) vis_rows = 1;
+
+    int bottom = top_line + vis_rows - 1;
+    if (bottom > total) bottom = total;
+    if (bottom < top_line) bottom = top_line;
+
+    int span = bottom - top_line;
+    int offset = (has_count && count > 1) ? (count - 1) : 0;
+    int target = top_line;
+
+    if (which == 'H') {
+        target = (offset > span) ? bottom : (top_line + offset);
+    } else if (which == 'L') {
+        target = (offset > span) ? top_line : (bottom - offset);
+    } else { /* 'M' */
+        target = top_line + span / 2;
+    }
+
+    goto_line(target);
+}
+
 static void move_word_forward(void) {
     if (right.len == 0) {
         if (after.len > 0) {
@@ -3256,27 +3759,135 @@ static void move_word_backward(void) {
     }
 }
 
-static void move_till_char(const char *target, size_t target_len) {
-    if (target_len == 0 || right.len == 0) return;
-
-    size_t first_len = utf8_next_grapheme(right.data, right.len, 0, NULL);
-    if (first_len == 0) return;
-
-    size_t prev_p = 0;
-    size_t p = first_len;
-    while (p < right.len) {
-        size_t glen = utf8_next_grapheme(right.data, right.len, p, NULL);
+static size_t scan_word_end(const char *s, size_t len, size_t start,
+                            int *found) {
+    size_t p = start;
+    while (p < len && char_class_at(s, len, p) == 0) {
+        size_t glen = utf8_next_grapheme(s, len, p, NULL);
         if (glen == 0) break;
-        if (glen == target_len && 
-            memcmp(right.data + p, target, target_len) == 0) {
-            if (prev_p > 0) {
-                advance_right_bytes(prev_p);
-                sync_cursor();
-            }
-            return;
-        }
-        prev_p = p;
         p += glen;
+    }
+    if (p >= len) {
+        *found = 0;
+        return len;
+    }
+    *found = 1;
+    int cls = char_class_at(s, len, p);
+    size_t last = p;
+    while (p < len) {
+        size_t glen = utf8_next_grapheme(s, len, p, NULL);
+        if (glen == 0) break;
+        if (char_class_at(s, len, p) != cls) break;
+        last = p;
+        p += glen;
+    }
+    return last;
+}
+
+static void move_word_end(void) {
+    size_t start = 0;
+    if (right.len > 0) {
+        start = utf8_next_grapheme(right.data, right.len, 0, NULL);
+    }
+
+    int found = 0;
+    size_t target = scan_word_end(right.data, right.len, start, &found);
+    if (found) {
+        advance_right_bytes(target);
+        clamp_command_cursor();
+        sync_cursor();
+        return;
+    }
+
+    if (after.len == 0) {
+        if (right.len > 0) {
+            advance_right_bytes(right.len);
+            clamp_command_cursor();
+            sync_cursor();
+        }
+        return;
+    }
+
+    line_undo_reset();
+    while (after.len > 0) {
+        Str cur = str_from_parts(&left, &right);
+        list_push_back(&before, cur);
+        Str next_line = list_pop_front(&after);
+        str_clear(&left);
+        str_free(&right);
+        right = next_line;
+
+        target = scan_word_end(right.data, right.len, 0, &found);
+        if (found) {
+            advance_right_bytes(target);
+            break;
+        }
+    }
+    if (!found && right.len > 0) {
+        advance_right_bytes(right.len);
+    }
+
+    update_col();
+    clamp_command_cursor();
+
+    int cur_idx = (int)before.len + 1;
+    int bottom_idx = top_line + max_text_row() - base_row;
+    if (cur_idx > bottom_idx) {
+        top_line = cur_idx - max_text_row() + base_row;
+        redraw_viewport();
+    } else {
+        update_row();
+        sync_cursor();
+    }
+}
+
+static void move_find_char(const char *target, size_t target_len,
+                           int dir, int till, int count) {
+    if (target_len == 0 || count < 1) return;
+
+    if (dir > 0) {
+        if (right.len == 0) return;
+        size_t first_len = utf8_next_grapheme(right.data, right.len, 0, NULL);
+        if (first_len == 0) return;
+
+        size_t prev_p = 0;
+        size_t p = first_len;
+        while (p < right.len) {
+            size_t glen = utf8_next_grapheme(right.data, right.len, p, NULL);
+            if (glen == 0) break;
+            if (glen == target_len &&
+                memcmp(right.data + p, target, target_len) == 0) {
+                if (--count == 0) {
+                    size_t target_pos = till ? prev_p : p;
+                    if (target_pos > 0) {
+                        advance_right_bytes(target_pos);
+                        sync_cursor();
+                    }
+                    return;
+                }
+            }
+            prev_p = p;
+            p += glen;
+        }
+    } else {
+        if (left.len == 0) return;
+        size_t p = left.len;
+        while (p > 0) {
+            size_t prev = utf8_prev_grapheme(left.data, 0, p);
+            size_t glen = p - prev;
+            if (glen == target_len &&
+                memcmp(left.data + prev, target, target_len) == 0) {
+                if (--count == 0) {
+                    size_t target_pos = till ? p : prev;
+                    if (target_pos < left.len) {
+                        retreat_left_bytes(left.len - target_pos);
+                        sync_cursor();
+                    }
+                    return;
+                }
+            }
+            p = prev;
+        }
     }
 }
 
@@ -3588,7 +4199,14 @@ static void repeat_last_change(int count_override) {
             join_next_line(cnt);
             break;
         case CHG_PASTE:
-            paste_after(cnt);
+            paste_at(cnt, 0);
+            break;
+        case CHG_PASTE_BEFORE:
+            paste_at(cnt, 1);
+            break;
+        case CHG_REPLACE:
+            replace_char_under_cursor(cnt, last_change.text.data,
+                                      last_change.text.len);
             break;
         case CHG_INSERT: {
             undo_save(&undo_state);
@@ -3716,6 +4334,13 @@ int main(int argc, char **argv) {
     sigaction(SIGWINCH, &sa, NULL);
 
     get_term_size();
+    /* if dynamic draw a simple line */
+    if (opt_viewport_height < 0) {
+      for (int i = 0; i < term_cols; i++) {
+        putchar('-');
+      }
+      putchar('\n');
+    }
     get_cursor_row();
 
     if (opt_viewport_height == 0) {
@@ -3895,7 +4520,7 @@ int main(int argc, char **argv) {
                             goto_line(start_line);
                             continue;
                         } else if (!has_range && strncmp(p, "set", 3) == 0 &&
-                                   (p[3] == ' ' || p[3] == '\t')) {
+                                  (p[3] == '\0' || p[3] == ' ' || p[3] == '\t')) {
                             if (apply_set_option(p + 3, 0) == 2) {
                                 continue;
                             }
@@ -3910,6 +4535,12 @@ int main(int argc, char **argv) {
                             continue;
                         } else if (*p == 's') {
                             if (do_substitute(start_line, end_line, p)) {
+                                continue;
+                            }
+                        } else if (*p == 'g' || *p == 'v') {
+                            int g_start = has_range ? start_line : 1;
+                            int g_end   = has_range ? end_line   : total;
+                            if (do_global(g_start, g_end, p)) {
                                 continue;
                             }
                         } else if (*p == 'd' && *skip_spaces(p + 1) == '\0') {
@@ -4188,7 +4819,27 @@ int main(int argc, char **argv) {
                     }
                 } else if (c == 'p') {
                     record_simple_change(CHG_PASTE, count);
-                    paste_after(count);
+                    paste_at(count, 0);
+                } else if (c == 'P') {
+                    record_simple_change(CHG_PASTE_BEFORE, count);
+                    paste_at(count, 1);
+                } else if (c == 'r') {
+                    char rseq[5] = {0};
+                    size_t rlen = 0;
+                    int rev = read_event(&in, rseq, &rlen);
+                    const char *rep = NULL;
+                    size_t rep_len = 0;
+                    if (rev == KEY_SPACE) {
+                        rep = " ";
+                        rep_len = 1;
+                    } else if (rev == KEY_UTF8) {
+                        rep = rseq;
+                        rep_len = rlen;
+                    }
+                    if (rep && replace_char_under_cursor(count, rep, rep_len)) {
+                        record_simple_change(CHG_REPLACE, count);
+                        str_append_mem(&last_change.text, rep, rep_len);
+                    }
                 } else if (c == 'h') {
                     for (int i = 0; i < count; i++) move_left();
                 } else if (c == 'j') {
@@ -4199,6 +4850,10 @@ int main(int argc, char **argv) {
                     for (int i = 0; i < count; i++) move_right();
                 } else if (c == '$') {
                     move_line_end();
+                } else if (c == '^') {
+                    move_first_nonblank();
+                } else if (c == 'H' || c == 'M' || c == 'L') {
+                    goto_screen_pos(c, count, has_count);
                 } else if (c == '%') {
                     move_matching_bracket();
                 } else if (c == 'G') {
@@ -4212,14 +4867,18 @@ int main(int argc, char **argv) {
                     for (int i = 0; i < count; i++) move_word_forward();
                 } else if (c == 'b') {
                     for (int i = 0; i < count; i++) move_word_backward();
-                } else if (c == 't') {
-                    char tseq[5] = {0};
-                    size_t tlen = 0;
-                    int tev = read_event(&in, tseq, &tlen);
-                    if (tev == KEY_SPACE) {
-                      for (int i = 0; i < count; i++) move_till_char(" ", 1);
-                    } else if (tev == KEY_UTF8) {
-                      for (int i = 0; i < count; i++) move_till_char(tseq, tlen);
+                } else if (c == 'e') {
+                    for (int i = 0; i < count; i++) move_word_end();
+                } else if (c == 'f' || c == 'F' || c == 't' || c == 'T') {
+                    char fseq[5] = {0};
+                    size_t flen = 0;
+                    int fev = read_event(&in, fseq, &flen);
+                    int dir = (c == 'f' || c == 't') ? 1 : -1;
+                    int till = (c == 't' || c == 'T');
+                    if (fev == KEY_SPACE) {
+                        move_find_char(" ", 1, dir, till, count);
+                    } else if (fev == KEY_UTF8) {
+                        move_find_char(fseq, flen, dir, till, count);
                     }
                 } else if (c == 'm') {
                     char mseq[5] = {0};
